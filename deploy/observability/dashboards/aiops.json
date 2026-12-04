@@ -1,0 +1,271 @@
+{
+  "uid": "aiops",
+  "title": "AIOps",
+  "description": "Detekcja (T22): wynik anomalii względem progu i stan detektora (T24), aktywne alerty z etykietą detector, logi detektora i zdarzenia Warning z Lokiego. Czerwone regiony to okna scenariuszy (chaos/run.py).",
+  "tags": ["secure-k8s-aiops"],
+  "timezone": "utc",
+  "time": {"from": "now-1h", "to": "now"},
+  "refresh": "30s",
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "name": "Scenariusze",
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "enable": true,
+        "iconColor": "red",
+        "target": {"type": "tags", "tags": ["scenario"], "matchAny": false, "limit": 100}
+      }
+    ]
+  },
+  "links": [{"title": "Dashboardy projektu", "type": "dashboards", "tags": ["secure-k8s-aiops"], "keepTime": true}],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Wynik anomalii: frontend",
+      "description": "aiops_anomaly_score i aiops_anomaly_threshold dla frontend: anomalia, gdy wynik przekracza próg.",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 7},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(aiops_anomaly_score{service=\"frontend\"})",
+          "legendFormat": "wynik",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "max(aiops_anomaly_threshold{service=\"frontend\"})",
+          "legendFormat": "próg",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"unit": "none", "min": 0, "decimals": 3},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "próg"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}},
+              {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Wynik anomalii: orders",
+      "description": "aiops_anomaly_score i aiops_anomaly_threshold dla orders: anomalia, gdy wynik przekracza próg.",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 7},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "max(aiops_anomaly_score{service=\"orders\"})", "legendFormat": "wynik", "range": true},
+        {
+          "refId": "B",
+          "expr": "max(aiops_anomaly_threshold{service=\"orders\"})",
+          "legendFormat": "próg",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"unit": "none", "min": 0, "decimals": 3},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "próg"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}},
+              {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "type": "state-timeline",
+      "title": "Stan aiops_anomaly",
+      "description": "aiops_anomaly według usługi: 1 = anomalia.",
+      "gridPos": {"x": 0, "y": 7, "w": 12, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "max by (service) (aiops_anomaly)", "legendFormat": "{{service}}", "range": true}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {"index": 0, "text": "norma", "color": "green"},
+                "1": {"index": 1, "text": "anomalia", "color": "red"}
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {"showValue": "never", "legend": {"showLegend": false}}
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Model gotowy",
+      "description": "aiops_model_ready według usługi: 0 = rozgrzewka, 1 = model wytrenowany.",
+      "gridPos": {"x": 12, "y": 7, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (service) (aiops_model_ready)",
+          "legendFormat": "{{service}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {"index": 0, "text": "rozgrzewka", "color": "orange"},
+                "1": {"index": 1, "text": "gotowy", "color": "green"}
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none"}
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Błędy oceny",
+      "description": "Przyrost aiops_scoring_errors_total w wybranym zakresie czasu.",
+      "gridPos": {"x": 18, "y": 7, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "round(sum(increase(aiops_scoring_errors_total[$__range])))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]
+          }
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none"}
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Aktywne alerty",
+      "description": "Alerty z etykietą detector (rules, ml, hybrid) aktywne na końcu zakresu czasu.",
+      "gridPos": {"x": 0, "y": 12, "w": 8, "h": 6},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count by (alertname, service, detector, severity) (ALERTS{alertstate=\"firing\", detector!=\"\"})",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true, "Value": true},
+            "indexByName": {"alertname": 0, "service": 1, "detector": 2, "severity": 3},
+            "renameByName": {"alertname": "Alert", "service": "Usługa", "detector": "Detektor", "severity": "Ważność"}
+          }
+        }
+      ],
+      "options": {"sortBy": [{"displayName": "Alert", "desc": false}]}
+    },
+    {
+      "id": 7,
+      "type": "state-timeline",
+      "title": "Alerty w czasie",
+      "description": "Okresy aktywności alertów z etykietą detector według alertu i usługi; po rozwiązaniu alert ma wartość 0 do końca zakresu, więc pasek kończy się w chwili rozwiązania.",
+      "gridPos": {"x": 8, "y": 12, "w": 16, "h": 6},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (alertname, service) (ALERTS{alertstate=\"firing\", detector!=\"\"}) or max by (alertname, service) (max_over_time(ALERTS{alertstate=\"firing\", detector!=\"\"}[$__range]) * 0)",
+          "legendFormat": "{{alertname}} · {{service}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {"index": 0, "text": "nieaktywny", "color": "transparent"},
+                "1": {"index": 1, "text": "aktywny", "color": "red"}
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {"showValue": "never", "legend": {"showLegend": false}}
+    },
+    {
+      "id": 8,
+      "type": "logs",
+      "title": "Logi detektora",
+      "description": "Logi kontenera anomaly-detector (T24) w namespace aiops; bez zdarzeń Kubernetes.",
+      "gridPos": {"x": 0, "y": 18, "w": 12, "h": 7},
+      "datasource": {"type": "loki", "uid": "loki"},
+      "targets": [{"refId": "A", "expr": "{namespace=\"aiops\", container=\"anomaly-detector\"}", "queryType": "range"}],
+      "options": {"showTime": true, "wrapLogMessage": true, "sortOrder": "Descending"}
+    },
+    {
+      "id": 9,
+      "type": "logs",
+      "title": "Zdarzenia Kubernetes (Warning)",
+      "description": "Zdarzenia Warning z shop, loadgen, aiops i intruder (loki.source.kubernetes_events).",
+      "gridPos": {"x": 12, "y": 18, "w": 12, "h": 7},
+      "datasource": {"type": "loki", "uid": "loki"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"loki.source.kubernetes_events\"} | json | type=\"Warning\" | line_format `{{.namespace}} {{.kind}}/{{.name}} {{.reason}}: {{.msg}}`",
+          "queryType": "range"
+        }
+      ],
+      "options": {"showTime": true, "wrapLogMessage": true, "sortOrder": "Descending"}
+    }
+  ]
+}

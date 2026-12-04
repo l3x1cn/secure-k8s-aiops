@@ -1,0 +1,245 @@
+{
+  "uid": "bezpieczenstwo",
+  "title": "Bezpieczeństwo",
+  "description": "Bezpieczeństwo (T22): odrzucenia Cilium/Hubble (hubble_drop_total) i odpowiedzi 403 serwera API: odmowy autoryzacji (authorization_attempts_total, np. odmowy RBAC) i odrzucenia przy obsłudze żądania (apiserver_request_total). Sumy w zakresie pomijają pierwsze zdarzenie nowej serii. Cztery liczniki pokazują Brak danych, jeśli na końcu zakresu Prometheus nie pobiera metryk z odpowiedniego źródła.",
+  "tags": ["secure-k8s-aiops"],
+  "timezone": "utc",
+  "time": {"from": "now-1h", "to": "now"},
+  "refresh": "30s",
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "name": "Scenariusze",
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "enable": true,
+        "iconColor": "red",
+        "target": {"type": "tags", "tags": ["scenario"], "matchAny": false, "limit": 100}
+      }
+    ]
+  },
+  "links": [{"title": "Dashboardy projektu", "type": "dashboards", "tags": ["secure-k8s-aiops"], "keepTime": true}],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Odrzucenia POLICY_DENIED",
+      "description": "Suma odrzuceń z powodem POLICY_DENIED w wybranym zakresie czasu.",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(round(sum(increase(hubble_drop_total{reason=\"POLICY_DENIED\"}[$__range]))) or vector(0)) and (min(up{job=\"hubble-metrics\"}) == 1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]
+          }
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none"}
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Odrzucenia Hubble (wszystkie powody)",
+      "description": "Suma odrzuceń z dowolnym powodem w wybranym zakresie czasu.",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(round(sum(increase(hubble_drop_total[$__range]))) or vector(0)) and (min(up{job=\"hubble-metrics\"}) == 1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "none", "decimals": 0}, "overrides": []},
+      "options": {"colorMode": "none", "graphMode": "none"}
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Odmowy autoryzacji API (403)",
+      "description": "Żądania odrzucone przez filtr autoryzacji serwera API w wybranym zakresie czasu (authorization_attempts_total z wynikiem denied albo no-opinion, np. odmowa RBAC); apiserver_request_total ich nie liczy.",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(round(sum(increase(authorization_attempts_total{result=~\"denied|no-opinion\"}[$__range]))) or vector(0)) and (min(up{job=\"apiserver\"}) == 1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]
+          }
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none"}
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Odrzucenia przy obsłudze żądania (403)",
+      "description": "Odpowiedzi 403 z obsługi żądania w wybranym zakresie czasu (apiserver_request_total), np. pod odrzucony przez Pod Security Admission.",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(round(sum(increase(apiserver_request_total{code=\"403\"}[$__range]))) or vector(0)) and (min(up{job=\"apiserver\"}) == 1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]
+          }
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none"}
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Odrzucenia według powodu",
+      "description": "rate(hubble_drop_total[1m]) według etykiety reason.",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (reason) (rate(hubble_drop_total[1m]))",
+          "legendFormat": "{{reason}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "pps", "min": 0}, "overrides": []}
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Tempo POLICY_DENIED",
+      "description": "Cały klaster i reguła service:policy_drops:rate1m (wejście alertu PolicyDeniedConnections: powyżej 0 przez 1 min).",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(hubble_drop_total{reason=\"POLICY_DENIED\"}[1m]))",
+          "legendFormat": "cały klaster",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "service:policy_drops:rate1m{namespace=\"shop\"}",
+          "legendFormat": "{{service}} (PolicyDeniedConnections)",
+          "range": true
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "pps", "min": 0}, "overrides": []}
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Odrzucenia według źródła i celu",
+      "description": "Odrzucenia w wybranym zakresie czasu według powodu, źródła i celu (etykiety kontekstu Hubble).",
+      "gridPos": {"x": 0, "y": 12, "w": 14, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "round(sum by (reason, source_namespace, source_workload, destination_namespace, destination_workload) (increase(hubble_drop_total[$__range]))) > 0",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {
+              "reason": 0,
+              "source_namespace": 1,
+              "source_workload": 2,
+              "destination_namespace": 3,
+              "destination_workload": 4,
+              "Value": 5
+            },
+            "renameByName": {
+              "reason": "Powód",
+              "source_namespace": "Źródło: namespace",
+              "source_workload": "Źródło: workload",
+              "destination_namespace": "Cel: namespace",
+              "destination_workload": "Cel: workload",
+              "Value": "Odrzucenia"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {"defaults": {"decimals": 0}, "overrides": []},
+      "options": {"sortBy": [{"displayName": "Odrzucenia", "desc": true}]}
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Odpowiedzi 403 serwera API",
+      "description": "403 z obsługi żądania według verb i resource (apiserver_request_total) oraz odmowy autoryzacji, np. odmowy RBAC (authorization_attempts_total, bez etykiet zasobu).",
+      "gridPos": {"x": 14, "y": 12, "w": 10, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (verb, resource) (rate(apiserver_request_total{code=\"403\"}[1m]))",
+          "legendFormat": "{{verb}} {{resource}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(authorization_attempts_total{result=~\"denied|no-opinion\"}[1m]))",
+          "legendFormat": "odmowy autoryzacji",
+          "range": true
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "reqps", "min": 0}, "overrides": []}
+    }
+  ]
+}
