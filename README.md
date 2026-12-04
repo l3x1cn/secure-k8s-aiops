@@ -76,7 +76,7 @@ Testy na działającym klastrze (`make test-security` i `tests/security/mutation
 make test-security                          # testy z markerem security: RBAC (T11), NetworkPolicy (T12, T26), Pod Security (T13), sekrety (T14); wyniki w reports/junit-security.xml i reports/security.html
 bash tests/security/mutation_check.sh       # test mutacyjny (T26, ok. 3–4 min): bez shop/default-deny musi paść test poda bez reguły; polityka wraca na końcu, logi w reports/mutation-check/
 uv run --locked pytest tests/security       # te same testy bez raportów: konta usług, role zespołu, przepływy, pod bez reguły, odrzucenie poda uprzywilejowanego, securityContext podów, brak wartości sekretów w deploy/, gitleaks na historii HEAD
-uv run --locked pytest tests/observability  # metryki (T16): cele aplikacji, Hubble, reguły service:* (ok. 1 min, ruch z fault-runner spike); logi i zdarzenia (T17): źródło Loki w Grafanie, ERROR orders po fault errors, BackOff po dwóch fault crash (ok. 1 min; orders restartuje się dwa razy, e-mail PodRestarts); ruch Locust (T18): okres ok. 30 min, pomijany przez pierwsze 65 min Locusta
+uv run --locked pytest tests/observability  # metryki (T16): cele aplikacji, Hubble, reguły service:* (ok. 1 min, ruch z fault-runner spike); logi i zdarzenia (T17): źródło Loki w Grafanie, ERROR orders po fault errors, BackOff po dwóch fault crash (ok. 1 min; orders restartuje się dwa razy, e-mail PodRestarts); ruch Locust (T18): okres ok. 30 min, pomijany przez pierwsze 65 min Locusta; dashboardy (T22): trzy dashboardy z tagiem secure-k8s-aiops, zapytania paneli bez błędu, dane paneli Platformy (do 3 min po make up)
 ```
 
 ## Usługi
@@ -124,7 +124,7 @@ uv run --locked python chaos/run.py --scenarios S1,S3,S7 --gap 4m --run-id e2e
 cat reports/runs/e2e/labels.jsonl reports/runs/e2e/run.json            # okna i commit przebiegu
 ```
 
-Przerwa `--gap` trwa przed każdym scenariuszem i po ostatnim. Każde okno dostaje w Grafanie adnotację z tagiem `scenario`; dashboard pokazuje ją zapytaniem adnotacji ze źródłem `-- Grafana --` i filtrem po tagu `scenario` (ustawienia dashboardu → Annotations). Ctrl+C zatrzymuje bieżący scenariusz (`fault-runner stop`, w S6 i S7 także proces w podzie), zamyka jego okno i kończy przebieg kodem 130.
+Przerwa `--gap` trwa przed każdym scenariuszem i po ostatnim. Każde okno dostaje w Grafanie adnotację z tagiem `scenario`, którą dashboardy Platforma, Bezpieczeństwo i AIOps pokazują jako czerwony region (podsekcja „Dashboardy (Grafana)” niżej). Ctrl+C zatrzymuje bieżący scenariusz (`fault-runner stop`, w S6 i S7 także proces w podzie), zamyka jego okno i kończy przebieg kodem 130.
 
 ### Alerty (Mailpit)
 
@@ -144,6 +144,16 @@ Grafana Alloy (DaemonSet w monitoring) wysyła do Lokiego logi kontenerów i zda
 
 - `{namespace="shop", container="orders"} | json | level="ERROR"`: błędy orders, np. po S3 (`fault errors`);
 - `{job="loki.source.kubernetes_events", namespace="shop"} | json | type="Warning"`: zdarzenia Warning, np. `BackOff` po drugim `fault crash` w ciągu 10 min.
+
+### Dashboardy (Grafana)
+
+Po `make up` Grafana ma bez ręcznej konfiguracji trzy dashboardy (T22) z tagiem `secure-k8s-aiops`:
+
+- [Platforma](http://localhost:3000/d/platforma): pody Ready, CPU i pamięć względem limitu, restarty, żądania/s, udział 5xx i p95 frontend i orders z progami alertów;
+- [Bezpieczeństwo](http://localhost:3000/d/bezpieczenstwo): odrzucenia Hubble według powodu, źródła i celu, tempo `POLICY_DENIED` oraz odpowiedzi 403 serwera API: odmowy autoryzacji (np. odmowa RBAC dla `kubectl --as=dev --as-group=team:developers -n shop get secrets`) i odrzucenia przy obsłudze żądania (np. `kubectl apply --dry-run=server` poda z `privileged: true` w shop, odrzuconego przez Pod Security);
+- [AIOps](http://localhost:3000/d/aiops): wynik anomalii względem progu i stan detektora (od T24), aktywne alerty, logi detektora, zdarzenia Warning.
+
+Pliki JSON są w `deploy/observability/dashboards/`, a do Grafany trafiają przez `make deploy`. Zmian z UI Grafana w nich nie zapisuje, więc dashboard zmienia się w pliku JSON. Opis paneli: [docs/architektura.md](docs/architektura.md#dashboardy).
 
 ### Dane i cechy (aiops)
 
