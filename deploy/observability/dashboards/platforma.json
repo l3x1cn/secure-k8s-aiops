@@ -1,0 +1,228 @@
+{
+  "uid": "platforma",
+  "title": "Platforma",
+  "description": "Stan platformy (T22): gotowość podów, zasoby i restarty usług, RED frontend i orders. Przerywane linie to progi alertów regułowych; oś Y dopasowuje się do danych, więc linia progu pojawia się dopiero, gdy seria zbliży się do progu.",
+  "tags": ["secure-k8s-aiops"],
+  "timezone": "utc",
+  "time": {"from": "now-1h", "to": "now"},
+  "refresh": "30s",
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "name": "Scenariusze",
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "enable": true,
+        "iconColor": "red",
+        "target": {"type": "tags", "tags": ["scenario"], "matchAny": false, "limit": 100}
+      }
+    ]
+  },
+  "links": [{"title": "Dashboardy projektu", "type": "dashboards", "tags": ["secure-k8s-aiops"], "keepTime": true}],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Pody Ready",
+      "description": "Pody z warunkiem Ready według namespace'u (kube-state-metrics).",
+      "gridPos": {"x": 0, "y": 0, "w": 16, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (namespace) (kube_pod_status_ready{namespace=~\"shop|loadgen|aiops|intruder|monitoring|kube-system\", condition=\"true\"})",
+          "legendFormat": "{{namespace}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "none", "decimals": 0}, "overrides": []},
+      "options": {"colorMode": "none", "graphMode": "none"}
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Pody nie Ready",
+      "description": "Pody z kube_pod_info bez warunku Ready = true (także Pending bez tego warunku), bez zakończonych (Succeeded), w tych samych namespace'ach.",
+      "gridPos": {"x": 16, "y": 0, "w": 8, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(count((kube_pod_info{namespace=~\"shop|loadgen|aiops|intruder|monitoring|kube-system\"} unless on (namespace, pod) (kube_pod_status_ready{namespace=~\"shop|loadgen|aiops|intruder|monitoring|kube-system\", condition=\"true\"} == 1)) unless on (namespace, pod) (kube_pod_status_phase{namespace=~\"shop|loadgen|aiops|intruder|monitoring|kube-system\", phase=\"Succeeded\"} == 1)) or vector(0)) and (min(up{job=\"kube-state-metrics\"}) == 1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]
+          }
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none"}
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "CPU / limit",
+      "description": "service:cpu_usage_ratio_of_limit; próg HighCPU: 80% limitu przez 2 min.",
+      "gridPos": {"x": 0, "y": 4, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "service:cpu_usage_ratio_of_limit{namespace=\"shop\"}",
+          "legendFormat": "{{service}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {"thresholdsStyle": {"mode": "dashed"}},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.8}]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Pamięć / limit",
+      "description": "service:memory_working_set_ratio_of_limit; próg HighMemory: 85% limitu przez 2 min.",
+      "gridPos": {"x": 8, "y": 4, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "service:memory_working_set_ratio_of_limit{namespace=\"shop\"}",
+          "legendFormat": "{{service}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {"thresholdsStyle": {"mode": "dashed"}},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.85}]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Restarty kontenerów (5 min)",
+      "description": "service:restarts:increase5m; przyrost powyżej 0 to alert PodRestarts.",
+      "gridPos": {"x": 16, "y": 4, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "service:restarts:increase5m{namespace=\"shop\"}",
+          "legendFormat": "{{service}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "decimals": 0}, "overrides": []}
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Żądania/s",
+      "description": "service:http_requests:rate1m (Rate).",
+      "gridPos": {"x": 0, "y": 12, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "service:http_requests:rate1m{namespace=\"shop\"}",
+          "legendFormat": "{{service}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "reqps", "min": 0}, "overrides": []}
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Udział odpowiedzi 5xx",
+      "description": "service:http_errors_ratio:rate1m (Errors); próg HighErrorRate: 5% przez 2 min. Bez ruchu brak wartości (NaN).",
+      "gridPos": {"x": 8, "y": 12, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "service:http_errors_ratio:rate1m{namespace=\"shop\"}",
+          "legendFormat": "{{service}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {"thresholdsStyle": {"mode": "dashed"}},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.05}]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "p95 czasu odpowiedzi",
+      "description": "service:http_latency_p95_seconds:1m (Duration); próg HighLatency: 300 ms przez 2 min. Bez ruchu brak wartości (NaN).",
+      "gridPos": {"x": 16, "y": 12, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "service:http_latency_p95_seconds:1m{namespace=\"shop\"}",
+          "legendFormat": "{{service}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {"thresholdsStyle": {"mode": "dashed"}},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.3}]
+          }
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

@@ -287,6 +287,8 @@ Test: `aiops/tests` (bez klastra, `make unit`) na odpowiedziach `query_range` na
 | `aiops_model_ready{service}` | gauge | 1 = model wytrenowany |
 | `aiops_scoring_errors_total` | counter | błędy pobierania lub oceny |
 
+Kontener detektora w namespace `aiops` musi mieć nazwę `anomaly-detector`. Alloy przekazuje nazwę kontenera w etykiecie Loki `container`, po której panel „Logi detektora” wybiera strumienie.
+
 ## Alerty
 
 | Alert | Detektor | Warunek | `for` | Etykiety |
@@ -310,6 +312,36 @@ Odbiorca: Alertmanager → Mailpit (SMTP `mailpit.monitoring.svc:1025`). Konfigu
 Mailpit (`deploy/observability/mailpit/`, stosuje go `make deploy`) przyjmuje pocztę na porcie 1025 i pokazuje ją w UI pod http://localhost:8025 (NodePort 30825). Trzyma najwyżej 1000 wiadomości w SQLite w `/tmp` (`emptyDir`), więc poczta znika z podem. Działa jako UID 10001, z tym samym securityContext co workloady w namespace'ach restricted, choć monitoring ma PSA privileged. Usługa `mailpit` (SMTP i HTTP) jest typu ClusterIP; UI wystawia osobna usługa `mailpit-ui` (tylko port HTTP), którą overlay `local` zmienia na NodePort 30825, tak jak frontend. Szukanie po API: `curl 'localhost:8025/api/v1/search?query=subject:PolicyDeniedConnections'`.
 
 Czas od zdarzenia do e-maila to suma: scrape (15 s), okno `rate` (1 min), krok reguł nagrywających i alertów (30 s), `for` alertu i `group_wait` (30 s). Zmierzone na kind (T19): PolicyDeniedConnections (`for: 1m`) 110–130 s od pierwszej próby intruder → orders (2 pomiary), HighErrorRate (`for: 2m`) 196 s od startu S3, osobny e-mail dla frontend i orders.
+
+## Dashboardy
+
+Trzy dashboardy Grafany (T22) są plikami JSON w `deploy/observability/dashboards/`. `deploy/observability/kustomization.yaml` tworzy z każdego pliku ConfigMapę w namespace `monitoring` (`configMapGenerator`: `dashboard-platforma`, `dashboard-bezpieczenstwo`, `dashboard-aiops`) z etykietą `grafana_dashboard: "1"` i bez sufiksu z hasza. `make deploy` (krok `make up`) aktualizuje ConfigMapy w miejscu, a sidecar Grafany z kube-prometheus-stack (`grafana.sidecar.dashboards`) wczytuje je ze wszystkich namespace'ów bez restartu poda. Grafana nie zapisuje zmian tych dashboardów z UI (`allowUiUpdates: false` w chartcie), więc zmiany wprowadza się w plikach JSON.
+
+| Dashboard | Adres | Panele |
+|---|---|---|
+| Platforma | http://localhost:3000/d/platforma | pody Ready i nie Ready w shop, loadgen, aiops, intruder, monitoring i kube-system; dla frontend i orders z reguł `service:*`: CPU i pamięć względem limitu, restarty (5 min), żądania/s, udział 5xx i p95, z przerywanymi liniami progów alertów dla CPU, pamięci, 5xx i p95, widocznymi tylko wtedy, gdy seria zbliży się do progu (oś Y dopasowuje się do danych) |
+| Bezpieczeństwo | http://localhost:3000/d/bezpieczenstwo | sumy w zakresie czasu: odrzucenia `POLICY_DENIED`, wszystkie odrzucenia Hubble, „Odmowy autoryzacji API (403)” i „Odrzucenia przy obsłudze żądania (403)”; odrzucenia według powodu, tempo `POLICY_DENIED` (cały klaster i `service:policy_drops:rate1m`), tabela odrzuceń według powodu, źródła i celu, odpowiedzi 403 według `verb` i `resource` oraz seria „odmowy autoryzacji” |
+| AIOps | http://localhost:3000/d/aiops | `aiops_anomaly_score` z `aiops_anomaly_threshold` dla frontend i orders, `aiops_anomaly`, `aiops_model_ready`, przyrost `aiops_scoring_errors_total`; alerty z etykietą `detector` aktywne na końcu zakresu i ich okresy aktywności; logi detektora i zdarzenia Warning z Lokiego |
+
+- Wspólne ustawienia: uid jak w adresie, tag `secure-k8s-aiops` (łącza między dashboardami), strefa UTC, ostatnia godzina, odświeżanie co 30 s. Źródła danych po uid: `prometheus` i `loki`.
+- Każdy dashboard ma w `annotations.list` zapytanie „Scenariusze” z sekcji „Scenariusze awarii”, więc okna przebiegów `chaos/run.py` są czerwonymi regionami na panelach z osią czasu.
+- „Pody nie Ready” liczy pody z `kube_pod_info` bez warunku Ready = true (także Pending, który tego warunku jeszcze nie ma), z pominięciem zakończonych (`Succeeded`). Jeśli na końcu zakresu Prometheus nie ma celu `kube-state-metrics` lub któryś z tych celów jest niedostępny, panel pokazuje „No data”. Przy działającym scrape i braku niegotowych podów pokazuje 0.
+- „Odmowy autoryzacji API (403)” liczą odmowy całego filtra autoryzacji: `authorization_attempts_total{result=~"denied|no-opinion"}` (bez etykiet zasobu). Przykładem jest odmowa RBAC bez pasującej reguły (`no-opinion`). Zapada przed obsługą zasobu, więc nie trafia do `apiserver_request_total`. Z kolei `apiserver_request_total{code="403"}` liczy 403 z obsługi żądania, np. pod odrzucony przez Pod Security Admission.
+- Cztery liczniki Bezpieczeństwa zależą od scrape'u źródła na końcu zakresu: `hubble-metrics` dla odrzuceń Hubble, `apiserver` dla odpowiedzi 403. Jeśli Prometheus nie ma wtedy celu tego zadania lub któryś z jego celów jest niedostępny (np. agent Cilium na jednym z trzech węzłów), licznik pokazuje „No data”, nawet gdy w zakresie zapisano zdarzenia, więc „No data” nie oznacza zera. Przy działającym scrape i braku zdarzeń pokazuje 0.
+- Sumy w zakresie czasu (`increase(…[$__range])`) i panele z `rate` nie liczą zdarzeń sprzed pierwszego scrape'u nowej serii licznika (scrape co 15 s; np. odrzuceń nowej pary źródło–cel albo odpowiedzi 403 z nową kombinacją etykiet), z tego samego powodu co `service:policy_drops:rate1m` w sekcji „Kontrakt metryk i logów”.
+- „Alerty w czasie”: `ALERTS` ma serie `firing` tylko podczas aktywności, więc zapytanie dokłada po rozwiązaniu alertu wartość 0 (`max_over_time(…[$__range]) * 0`) i pasek kończy się w chwili rozwiązania.
+- Panele `aiops_*` nie mają danych, dopóki detektor (T24) nie działa. Panele wyniku, stanu i gotowości korzystają z etykiety `service` ∈ {frontend, orders} z kontraktu detektora. ServiceMonitor nadaje celowi etykietę `service` z nazwą Service, a przy domyślnym `honorLabels: false` Prometheus przenosi etykietę `service` metryki do `exported_service`; etykieta z kontraktu musi więc przetrwać scrape (np. `honorLabels: true` w ServiceMonitorze detektora, T24).
+- „Logi detektora” wybierają strumienie pasujące do `{namespace="aiops", container="anomaly-detector"}`. Kontrakt T24 wymaga tej nazwy kontenera, ponieważ Alloy przekazuje ją jako etykietę `container`. Zdarzenia Kubernetes nie mają tej etykiety i trafiają do osobnego panelu „Zdarzenia Kubernetes (Warning)”.
+
+Test: `tests/observability/test_dashboards.py` (marker `observability`); na działającym klastrze `uv run --locked pytest tests/observability/test_dashboards.py`. Sprawdza, że `GET /api/search` z tagiem `secure-k8s-aiops` zwraca dokładnie trzy dashboardy z tabeli (uid i tytuł), że każde zapytanie każdego panelu wczytanego przez Grafanę wykonuje się bez błędu (`POST /api/ds/query`, ostatnia godzina) i że zapytania Platformy zwracają skończone wartości, w panelach usług dla frontend i orders (ruch Locusta; test czeka do 3 min na dane).
+
+Zrzuty po przebiegu `chaos/run.py --scenarios S3,S5,S7 --gap 1m` (czerwone regiony to okna S3, S5 i S7). Podczas przebiegu wywołano 10 odmów RBAC (`kubectl --as=dev --as-group=team:developers -n shop get secrets`), które zwiększają licznik odmów autoryzacji, i 10 odrzuceń poda z `privileged: true` przez Pod Security (`kubectl apply --dry-run=server`). Licznik „Odrzucenia przy obsłudze żądania (403)” pokazuje na zrzucie 7 z tych 10, bo seria `apiserver_request_total` tych odrzuceń powstała przy pierwszym z nich, a odrzucenia sprzed jej pierwszego scrape'u nie są liczone (punkt o sumach w zakresie czasu wyżej):
+
+![Dashboard Platforma: udział 5xx w oknie S3 i restarty orders w oknie S5](img/grafana-platforma.png)
+
+![Dashboard Bezpieczeństwo: odrzucenia POLICY_DENIED intruder → orders w oknie S7, odmowy autoryzacji API i odrzucenia Pod Security (403)](img/grafana-bezpieczenstwo.png)
+
+![Dashboard AIOps: alerty regułowe i zdarzenia Warning w oknach scenariuszy; panele aiops_* czekają na detektor (T24)](img/grafana-aiops.png)
 
 ## Sekrety
 
@@ -365,7 +397,7 @@ S1 trwa 4 min, bo `HighCPU` (`for: 2m`) potrzebuje 5 kolejnych ewaluacji powyże
 ```
 
 - `run.json`: `{"commit": "<SHA HEAD>", "start": "<ISO 8601>", "end": "<ISO 8601>"}`; w trakcie przebiegu `end` ma wartość `null`.
-- Adnotacje: po zamknięciu okna `POST /api/annotations` kontem z Secretu `grafana-admin`, z `time` i `timeEnd` okna (ms), `tags: ["scenario", "<ID>"]` i tekstem `<ID> <nazwa> → <cel>, przebieg <run-id>`. Bez `dashboardUID` adnotacja należy do całej organizacji, więc dashboard pokazuje ją zapytaniem adnotacji po tagu (T22, wpis w `annotations.list` dashboardu):
+- Adnotacje: po zamknięciu okna `POST /api/annotations` kontem z Secretu `grafana-admin`, z `time` i `timeEnd` okna (ms), `tags: ["scenario", "<ID>"]` i tekstem `<ID> <nazwa> → <cel>, przebieg <run-id>`. Bez `dashboardUID` adnotacja należy do całej organizacji, więc dashboardy z sekcji „Dashboardy” (T22) pokazują ją zapytaniem adnotacji po tagu, wpisem w `annotations.list` każdego z nich:
 
 ```json
 {
@@ -403,7 +435,7 @@ S1 trwa 4 min, bo `HighCPU` (`for: 2m`) potrzebuje 5 kolejnych ewaluacji powyże
 │   └── orders/            # (T05, T08)
 ├── aiops/                 # pakiet aiops: cechy, model, detektor, ewaluacja (T20–T25, T30); notebooks/ (T09, T20); data/ poza git (T20)
 ├── chaos/                 # fault-runner i run.py (T08, T21)
-├── tests/                 # security/, observability/, e2e/ (T11–T14, T16–T18, T26, T27)
+├── tests/                 # security/, observability/, e2e/ (T11–T14, T16–T18, T22, T26, T27)
 ├── scripts/               # doctor.sh (T02), secrets.sh (T04, T14, T16), manifests.sh (T06), trivy.sh (T15) i skrypty pomocnicze
 ├── infra/                 # OpenTofu, rozszerzenie (T33)
 ├── reports/               # wyniki testów i przebiegów, poza git (T26–T31)

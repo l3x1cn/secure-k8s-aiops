@@ -7,3 +7,22 @@ resources:
   - recording-rules.yaml
   - alert-rules.yaml
   - mailpit
+# Dashboardy Grafany (T22, docs/architektura.md, „Dashboardy”): po jednej ConfigMapie na plik z dashboards/.
+# Sidecar Grafany z kube-prometheus-stack (etykieta grafana_dashboard="1", wszystkie namespace'y) wczytuje je
+# bez restartu poda. Bez sufiksu z hasza: zmiana pliku i make deploy podmieniają ConfigMapę w miejscu, a nowa
+# nazwa zostawiłaby starą ConfigMapę w klastrze (kubectl apply bez --prune) i dwa dashboardy z tym samym uid.
+configMapGenerator:
+  - name: dashboard-platforma
+    files:
+      - dashboards/platforma.json
+  - name: dashboard-bezpieczenstwo
+    files:
+      - dashboards/bezpieczenstwo.json
+  - name: dashboard-aiops
+    files:
+      - dashboards/aiops.json
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: secure-k8s-aiops
