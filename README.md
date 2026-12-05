@@ -165,7 +165,16 @@ uv run python -m aiops.export --from 2026-11-23T08:00:00Z --to 2026-11-23T10:00:
 uv run jupyter nbconvert --to notebook --execute --inplace aiops/notebooks/02-eda.ipynb   # EDA (T20) na aiops/data/baseline.parquet, co najmniej 2 h ruchu
 ```
 
-Eksport wypisuje JSON z zakresem, liczbą kroków na usługę, liczbą cech i najdłuższą luką (`max_gap_seconds`, w sekundach). Bez ruchu HTTP cechy `http_*` mają 0, a brak ewaluacji pozostałych reguł to NaN. Inny adres Prometheusa: `--prometheus-url`. Testy pakietu (`aiops/tests`, nagrane odpowiedzi Prometheusa) uruchamia `make unit`.
+Eksport wypisuje JSON z zakresem, liczbą kroków na usługę, liczbą cech i najdłuższą luką (`max_gap_seconds`, w sekundach). Bez ruchu HTTP cechy `http_*` mają 0, a brak ewaluacji pozostałych reguł to NaN. Inny adres Prometheusa: `--prometheus-url`. Testy pakietu (`aiops/tests`: nagrane odpowiedzi Prometheusa, model i ewaluacja na danych syntetycznych) uruchamia `make unit`.
+
+Model (T23) uczy się na pierwszych `TRAIN_WINDOW` danych każdej usługi (zmienna środowiska `<N>s` albo `<N>m`, domyślnie `30m`) i nie zapisuje modelu. `--detector zscore` wybiera kroczący z-score zamiast IsolationForest, a `--percentile` zmienia próg (domyślnie 99,5. percentyl wyników z rozgrzewki). Ocena przebiegu `chaos/run.py` potrzebuje eksportu od 30 min przed `start` z `reports/runs/<run-id>/run.json` do jego `end`; `aiops.score` wypisuje JSON z liczbą wykrytych scenariuszy (`detected`), fałszywymi alarmami na godzinę (`false_alarms_per_hour`), odsetkiem kroków z flagą, opóźnieniem każdego wykrycia i trzema cechami o największym |z| każdego alertu. Wyniki na klastrze: [docs/detekcja.md](docs/detekcja.md#wyniki-na-klastrze-t23).
+
+```bash
+make prometheus   # drugi terminal: Prometheus na localhost:9090
+uv run python -m aiops.export --from <start z run.json − 30 min> --to <end z run.json> --out aiops/data/<run-id>.parquet
+uv run python -m aiops.train --data aiops/data/<run-id>.parquet   # okno rozgrzewki i próg każdej usługi
+uv run python -m aiops.score --data aiops/data/<run-id>.parquet --labels reports/runs/<run-id>/labels.jsonl   # wykrycia, fałszywe alarmy na godzinę, cechy o największym |z|
+```
 
 ## Jak pracujemy
 
