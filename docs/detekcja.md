@@ -21,12 +21,12 @@ Decyzja z prototypu na danych syntetycznych (T09, [`aiops/notebooks/01-prototyp.
   - **trudniejszy**: dwa razy większy szum i jednorazowe piki w 2% kroków (+0,1 CPU, +150 ms p95, 3% błędów).
 - Notebook jest deterministyczny: `uv run jupyter nbconvert --to notebook --execute aiops/notebooks/01-prototyp.ipynb`.
 
-## Wyniki
+## Wyniki prototypu (T09)
 
 | Detektor | Próg | Wykryte z 7 (bazowy) | Fałszywe alarmy / h (bazowy) | Wykryte z 7 (trudniejszy) | Fałszywe alarmy / h (trudniejszy) | F1 (bazowy) |
 |---|---|---|---|---|---|---|
-| IsolationForest | p99,5 (dotychczas w T23) | 1,60 | 0,03 | 0,40 | 0,00 | 0,37 |
-| IsolationForest | **p95 (wybrany)** | 3,60 | 0,33 | 2,35 | 0,09 | 0,66 |
+| IsolationForest | p99,5 (model T23) | 1,60 | 0,03 | 0,40 | 0,00 | 0,37 |
+| IsolationForest | p95 (wybrany w T09) | 3,60 | 0,33 | 2,35 | 0,09 | 0,66 |
 | IsolationForest | p90 | 4,55 | 1,06 | 4,40 | 0,76 | 0,74 |
 | kroczący z-score | p95 | 7,00 | 0,00 | 6,90 | 0,00 | 1,00 |
 | stałe progi (alerty regułowe) | — | 5,00 | 0,00 | 5,00 | 0,00 | 0,83 |

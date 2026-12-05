@@ -3,7 +3,8 @@
 `uv run python -m aiops.score --data aiops/data/<nazwa>.parquet
 --labels reports/runs/<id>/labels.jsonl [--detector zscore] [--percentile 95]`.
 Trening na rozgrzewce jak aiops.train, potem wynik każdego kroku po rozgrzewce, flaga
-wynik > próg, alert `for: 1m` i ewaluacja według definicji T30 (aiops.evaluation).
+wynik > próg, alert `for: 1m` i ewaluacja według definicji z notebooka 01
+(aiops.evaluation; konwencję granic rozstrzygnie T30).
 Wypisuje raport JSON; kryterium T23 (co najmniej 5 z 7 przy najwyżej 2 fałszywych
 alarmach na godzinę) czyta się z pól `detected` i `false_alarms_per_hour`.
 """

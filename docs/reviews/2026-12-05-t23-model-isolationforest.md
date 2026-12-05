@@ -13,6 +13,7 @@ The change adds two offline CLIs and the library behind them: `aiops.evaluation`
 ## Findings
 
 ### [LOW] MAINT-001: The IsolationForest cases in `test_score.py` assert outcomes that hold only for seed 0
+**Status:** ✅ Fixed (2026-12-05)
 
 **ID:** MAINT-001
 **Location:** `aiops/tests/test_score.py:57`
@@ -36,15 +37,19 @@ A change to how `Synthetic.traffic` draws random numbers, or a numpy or scikit-l
 ```python
 # Before
 @pytest.mark.parametrize("detector", DETECTORS)
-def test_labelled_spike_is_detected_without_false_alarms(tmp_path, synthetic, capsys, detector):
+def test_labelled_spike_is_detected_without_false_alarms(
+    tmp_path, synthetic, capsys, detector
+):
     ...
     assert (report["false_alarms"], report["false_alarms_per_hour"]) == (0, 0.0)
     assert report["flagged_share"]["frontend"] == 0.0
+
 
 # After: strict outcome assertions for the z-score (holds on all 20 seeds) ...
 def test_labelled_spike_is_detected_without_false_alarms(tmp_path, synthetic, capsys):
     report = score(capsys, data, labels, "--detector", "zscore")
     ...
+
 
 # ... and for IsolationForest only the report contract
 def test_isolation_forest_report_is_consistent(tmp_path, synthetic, capsys):
@@ -58,13 +63,19 @@ Apply the same treatment to lines 97 and 130 (or switch them to `--detector zsco
 ---
 
 ### [LOW] DOC-001: The prototype results table still marks p95 as the chosen threshold
+**Status:** ✅ Fixed (2026-12-05)
 
 **ID:** DOC-001
-**Location:** `docs/detekcja.md:28`
+**Location:** `docs/detekcja.md:24` (was: `docs/detekcja.md:28`)
 **Category:** Documentation
 **Effort:** trivial
 **Drift-class:** decision
 **Fix-policy:** needs-decision
+**Decision:** B — In docs/detekcja.md, rename the heading at line 24 from `## Wyniki` to `## Wyniki prototypu (T09)`, change the Próg cell of line 28 from `p99,5 (dotychczas w T23)` to `p99,5 (model T23)` and the Próg cell of line 29 from `**p95 (wybrany)**` to `p95 (wybrany w T09)` without bold, leaving every number in both rows and all other lines unchanged (no file in the repository links to the old anchor). [user, 2026-12-05]
+**Verification-plan:** Grep pattern=dotychczas w T23|\(wybrany\)|\*\*p95 path=docs/detekcja.md → no matching lines (empty result); Grep pattern=\| 1,60 \| 0,03 \| 0,40 \| 0,00 \| 0,37 \||\| 3,60 \| 0,33 \| 2,35 \| 0,09 \| 0,66 \| path=docs/detekcja.md → exactly two matching lines, one for the p99,5 row and one for the p95 row; Grep pattern=^## Wyniki path=docs/detekcja.md → exactly two lines, "## Wyniki prototypu (T09)" and "## Wyniki na klastrze (T23)", and no line that is only "## Wyniki"; Grep pattern=#wyniki\) path=. → no matching lines in any file (empty result); Read docs/detekcja.md:24-30 → heading "## Wyniki prototypu (T09)", the 1,60 row's Próg cell reads "p99,5 (model T23)" and the 3,60 row's Próg cell reads "p95 (wybrany w T09)" with no ** markers (soft)
+**Decision-pin:** block=99fc78ba40d613480c25b3d6269c14ba41bfe121d62fc8b83ebcd20319bbc261 | docs/detekcja.md=504b4d0a6cc8b1ee1edbeea083d64ebf6b3ea55a:edit
+**Dispatch:** attempt 1 dispatched 2026-12-05
+**Verification:** advisory — Grep stale labels absent, Grep both result rows intact, Grep ^## Wyniki headings, Grep #wyniki) links absent, Read docs/detekcja.md:24-30 (soft)
 
 **Problem:**
 The table under `## Wyniki` (lines 24–29) was left unchanged. Row 28 labels IsolationForest p99,5 as `p99,5 (dotychczas w T23)` and row 29 shows `**p95 (wybrany)**` in bold. The same file now says in `## Decyzja` (line 8) and in „Próg: p95 w prototypie, p99,5 na klastrze” that the rule is p99,5, and the code has `THRESHOLD_PERCENTILE = 99.5` (`aiops/src/aiops/model.py:31`). The plan's Task 4 does not list these lines and records no decision to keep the labels. The challenger downgraded this from MEDIUM: the current rule is stated explicitly elsewhere in the file, so the table label is stale rather than wrong operating guidance.
@@ -78,13 +89,19 @@ Relabel the rows and keep the history, e.g. `p99,5 (model T23)` and `p95 (wybran
 ---
 
 ### [LOW] DOC-002: The `aiops.score` docstring attributes the evaluation to the T30 definition
+**Status:** ✅ Fixed (2026-12-05)
 
 **ID:** DOC-002
-**Location:** `aiops/src/aiops/score.py:6`
+**Location:** `aiops/src/aiops/score.py:1` (was: `aiops/src/aiops/score.py:6`)
 **Category:** Documentation
 **Effort:** trivial
 **Drift-class:** decision
 **Fix-policy:** needs-decision
+**Decision:** A — In aiops/src/aiops/score.py, replace module-docstring line 6, which reads „wynik > próg, alert `for: 1m` i ewaluacja według definicji T30 (aiops.evaluation).”, with two lines: line 6 „wynik > próg, alert `for: 1m` i ewaluacja według definicji z notebooka 01” and line 7 „(aiops.evaluation; konwencję granic rozstrzygnie T30).”; leave docstring lines 1–5, the former lines 7–9 (now 8–10) and all code unchanged. [user, 2026-12-05]
+**Verification-plan:** Grep pattern=definicji T30 path=aiops/src → no matching lines (empty result); Grep pattern=rozstrzygnie T30 path=aiops/src/aiops/score.py → exactly one line, prefixed 7: and ending with the text konwencję granic rozstrzygnie T30).; Read aiops/src/aiops/score.py:1-10 → line 6 reads „wynik > próg, alert `for: 1m` i ewaluacja według definicji z notebooka 01”, line 7 ends „konwencję granic rozstrzygnie T30).” and line 10 is the closing triple quote (soft); mise exec -- uv run --locked python -m aiops.score --help → the first output line begins usage: python -m aiops.score [-h] --data DATA; make lint → output contains All checks passed! and files already formatted, and does not contain Would reformat
+**Decision-pin:** block=55e5633211a4f6c0313217c7a3e8e068588c4b91a2fd05a285e9fea48889b439 | aiops/src/aiops/score.py=6a10a3bbad0f882a311e4168cdf9baf2a1292973:edit
+**Dispatch:** attempt 1 dispatched 2026-12-05
+**Verification:** advisory — Grep definicji T30 absent from aiops/src, Grep rozstrzygnie T30 at line 7, Read aiops/src/aiops/score.py:1-10 (soft), score --help usage line, make lint all checks passed
 
 **Problem:**
 The module docstring says the evaluation follows „definicji T30”. `aiops/src/aiops/evaluation.py` (lines 138–141 and 165–173) uses right-open intervals from the notebook, so an alert exactly at `end + 5 min` is a false alarm. Issue #30 writes the intervals as closed. `docs/detekcja.md:18`, `docs/architektura.md` and the `evaluation.py` docstring all state that T30 still has to decide the boundary convention. This finding was reinstated by the challenger from the auditors' rejected list.
@@ -98,6 +115,7 @@ Reword to „ewaluacja według definicji z notebooka 01 (aiops.evaluation; konwe
 ---
 
 ### [LOW] DOC-003: The architecture text says alerts are counted on steps after the warm-up
+**Status:** ✅ Fixed (2026-12-05)
 
 **ID:** DOC-003
 **Location:** `docs/architektura.md:287`
@@ -105,6 +123,11 @@ Reword to „ewaluacja według definicji z notebooka 01 (aiops.evaluation; konwe
 **Effort:** trivial
 **Drift-class:** decision
 **Fix-policy:** needs-decision
+**Decision:** A — In docs/architektura.md line 287 („Ocena offline” paragraph), replace the clause „liczy alerty `for: 1m` na krokach siatki po rozgrzewce i wypisuje raport JSON” with „liczy alerty `for: 1m` na całej siatce i uwzględnia te, które zaczynają się po rozgrzewce, i wypisuje raport JSON”, leaving the rest of line 287, the sentence „Liczą się alerty zaczynające się po rozgrzewce.” on line 289 and all code unchanged. [user, 2026-12-05]
+**Verification-plan:** Grep pattern=na krokach siatki po rozgrzewce path=docs/architektura.md;docs/detekcja.md;README.md;aiops/src → no matching lines (empty result); Grep pattern=liczy alerty `for: 1m` na całej siatce i uwzględnia te, które zaczynają się po rozgrzewce, i wypisuje raport JSON path=docs/architektura.md → exactly one match, prefixed *287|; Grep pattern=Liczą się alerty zaczynające się po rozgrzewce path=docs/architektura.md → exactly one match, prefixed *289|; Grep pattern=alert_starts\(alert_state\(flags\)\) if start >= scored_from path=aiops/src/aiops/score.py → exactly one match; Read docs/architektura.md:287 → excerpt contains „uczy tak samo, liczy alerty `for: 1m` na całej siatce i uwzględnia te, które zaczynają się po rozgrzewce, i wypisuje raport JSON: progi” (soft)
+**Decision-pin:** block=6ed3cd88f5197f65d02ca16db40cf22a28552925e29b89d66259241d7a0a9cd0 | docs/architektura.md=ad3c7b8a6ad2f53413750e00e7b9351e0a2bf130:edit
+**Dispatch:** attempt 1 dispatched 2026-12-05
+**Verification:** advisory — Grep old clause absent, Grep new clause on line 287, Grep line 289 sentence intact, Grep whole-series alert code unchanged, Read docs/architektura.md:287 (soft)
 
 **Problem:**
 The „Ocena offline” paragraph says `aiops.score` counts `for: 1m` alerts „na krokach siatki po rozgrzewce”. In `aiops/src/aiops/score.py:93-101` the alert state is computed over the whole series and only alert starts at or after the end of the warm-up are counted. A streak of flagged steps that begins in the warm-up can therefore fire before three post-warm-up steps have passed. The next sentence of the paragraph („liczą się alerty zaczynające się po rozgrzewce”) is accurate, so the two clauses read as contradictory. This finding was reinstated by the challenger from the auditors' rejected list.
