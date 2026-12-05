@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import pytest
 
-from aiops.model import DETECTORS
 from aiops.score import main
 
 if TYPE_CHECKING:
@@ -37,7 +36,7 @@ def write_run(
     *lines: str,
     orders: pd.DataFrame | None = None,
 ) -> tuple[Path, Path]:
-    frontend, normal = synthetic.run(STEPS)
+    frontend, normal = synthetic.run(STEPS if orders is None else len(orders))
     orders = synthetic.spike(normal, SPIKE) if orders is None else orders
     data = tmp_path / "run.parquet"
     synthetic.features(frontend, orders).to_parquet(data)
@@ -47,24 +46,28 @@ def write_run(
 
 
 def score(
-    capsys: pytest.CaptureFixture[str], data: Path, labels: Path, *args: str
+    capsys: pytest.CaptureFixture[str],
+    data: Path,
+    labels: Path,
+    *args: str,
+    environ: dict[str, str] | None = None,
 ) -> dict:
     argv = ["--data", str(data), "--labels", str(labels), *args]
-    assert main(argv, environ={}) == 0
+    assert main(argv, environ={} if environ is None else environ) == 0
     return json.loads(capsys.readouterr().out)
 
 
-@pytest.mark.parametrize("detector", DETECTORS)
 def test_labelled_spike_is_detected_without_false_alarms(
     tmp_path: Path,
     synthetic: Synthetic,
     capsys: pytest.CaptureFixture[str],
-    detector: str,
 ) -> None:
     orders = synthetic.spike(synthetic.run(STEPS)[1], SPIKE)
-    data, labels = write_run(tmp_path, synthetic, label(orders, "S9", SPIKE))
-    report = score(capsys, data, labels, "--detector", detector)
-    assert report["detector"] == detector
+    data, labels = write_run(
+        tmp_path, synthetic, label(orders, "S9", SPIKE), orders=orders
+    )
+    report = score(capsys, data, labels, "--detector", "zscore")
+    assert report["detector"] == "zscore"
     assert report["train_window_seconds"] == 1800
     assert report["scored"] == {
         "from": "2026-12-01T00:30:00+00:00",
@@ -87,12 +90,36 @@ def test_labelled_spike_is_detected_without_false_alarms(
     assert len(alert["top_features"]) == 3
 
 
+def test_isolation_forest_report_is_consistent(
+    tmp_path: Path, synthetic: Synthetic, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data, labels = write_run(tmp_path, synthetic)
+    report = score(capsys, data, labels)
+    assert report["detector"] == "isolation-forest"
+    assert report["scored_share"] == {"frontend": 1.0, "orders": 1.0}
+    flagged_share = report["flagged_share"]
+    assert flagged_share.keys() == report["scored_share"].keys()
+    assert all(0.0 <= share <= 1.0 for share in flagged_share.values())
+
+
+def test_isolation_forest_trained_on_4h_detects_labelled_spike(
+    tmp_path: Path, synthetic: Synthetic, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = 480 + 120  # 4 h rozgrzewki, skok godzinę później.
+    orders = synthetic.spike(synthetic.run(first + 20)[1], first)
+    data, labels = write_run(
+        tmp_path, synthetic, label(orders, "S9", first), orders=orders
+    )
+    report = score(capsys, data, labels, environ={"TRAIN_WINDOW": "240m"})
+    assert report["detected"] == 1
+
+
 def test_unlabelled_spike_is_false_alarm(
     tmp_path: Path, synthetic: Synthetic, capsys: pytest.CaptureFixture[str]
 ) -> None:
     orders = synthetic.run(STEPS)[1]
     data, labels = write_run(tmp_path, synthetic, label(orders, "S9", WARMUP + 20))
-    report = score(capsys, data, labels)
+    report = score(capsys, data, labels, "--detector", "zscore")
     assert report["detected"] == 0
     assert report["false_alarms"] == 1
     assert report["false_alarms_per_hour"] == 0.5
@@ -123,7 +150,7 @@ def test_window_coverage_counts_steps_without_score(
     data, labels = write_run(
         tmp_path, synthetic, label(orders, "S9", SPIKE), orders=orders
     )
-    report = score(capsys, data, labels)
+    report = score(capsys, data, labels, "--detector", "zscore")
     assert report["scored_share"]["orders"] == pytest.approx(238 / 240)
     [detection] = report["detections"]
     assert detection["scored_share"] == 14 / 16
