@@ -97,11 +97,17 @@
       "id": 3,
       "type": "state-timeline",
       "title": "Stan aiops_anomaly",
-      "description": "aiops_anomaly według usługi: 1 = anomalia.",
+      "description": "aiops_anomaly według usługi: 0 = norma, 1 = anomalia. Gdy w wybranym zakresie nie ma próbek, panel pokazuje „No data”.",
       "gridPos": {"x": 0, "y": 7, "w": 12, "h": 5},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {"refId": "A", "expr": "max by (service) (aiops_anomaly)", "legendFormat": "{{service}}", "range": true}
+      ],
+      "transformations": [
+        {
+          "id": "filterFields",
+          "options": {"include": {"id": "byValue", "options": {"reducer": "countAll", "op": "gt", "value": 0}}}
+        }
       ],
       "fieldConfig": {
         "defaults": {
@@ -214,7 +220,7 @@
       "id": 7,
       "type": "state-timeline",
       "title": "Alerty w czasie",
-      "description": "Okresy aktywności alertów z etykietą detector według alertu i usługi; po rozwiązaniu alert ma wartość 0 do końca zakresu, więc pasek kończy się w chwili rozwiązania.",
+      "description": "Okresy aktywności alertów z etykietą detector według alertu i usługi; po rozwiązaniu alert ma wartość 0 do końca zakresu, więc pasek kończy się w chwili rozwiązania. Gdy zapytanie nie zwraca żadnej serii alertu, panel pokazuje „No data”.",
       "gridPos": {"x": 8, "y": 12, "w": 16, "h": 6},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
@@ -223,6 +229,12 @@
           "expr": "max by (alertname, service) (ALERTS{alertstate=\"firing\", detector!=\"\"}) or max by (alertname, service) (max_over_time(ALERTS{alertstate=\"firing\", detector!=\"\"}[$__range]) * 0)",
           "legendFormat": "{{alertname}} · {{service}}",
           "range": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "filterFields",
+          "options": {"include": {"id": "byValue", "options": {"reducer": "countAll", "op": "gt", "value": 0}}}
         }
       ],
       "fieldConfig": {

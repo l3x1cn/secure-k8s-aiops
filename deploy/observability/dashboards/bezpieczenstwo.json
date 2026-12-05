@@ -1,7 +1,7 @@
 {
   "uid": "bezpieczenstwo",
   "title": "Bezpieczeństwo",
-  "description": "Bezpieczeństwo (T22): odrzucenia Cilium/Hubble (hubble_drop_total) i odpowiedzi 403 serwera API: odmowy autoryzacji (authorization_attempts_total, np. odmowy RBAC) i odrzucenia przy obsłudze żądania (apiserver_request_total). Sumy w zakresie pomijają pierwsze zdarzenie nowej serii. Cztery liczniki pokazują Brak danych, jeśli na końcu zakresu Prometheus nie pobiera metryk z odpowiedniego źródła.",
+  "description": "Bezpieczeństwo (T22): odrzucenia Cilium/Hubble (hubble_drop_total) i odpowiedzi 403 serwera API: odmowy autoryzacji (authorization_attempts_total, np. odmowy RBAC) i odrzucenia przy obsłudze żądania (apiserver_request_total). Sumy w zakresie i tempa nie liczą zdarzeń sprzed pierwszego scrape'u nowej serii licznika. Cztery liczniki pokazują Brak danych, jeśli na końcu zakresu Prometheus nie pobiera metryk z odpowiedniego źródła.",
   "tags": ["secure-k8s-aiops"],
   "timezone": "utc",
   "time": {"from": "now-1h", "to": "now"},

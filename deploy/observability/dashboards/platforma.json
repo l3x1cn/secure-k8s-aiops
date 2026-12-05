@@ -1,7 +1,7 @@
 {
   "uid": "platforma",
   "title": "Platforma",
-  "description": "Stan platformy (T22): gotowość podów, zasoby i restarty usług, RED frontend i orders. Przerywane linie to progi alertów regułowych.",
+  "description": "Stan platformy (T22): gotowość podów, zasoby i restarty usług, RED frontend i orders. Przerywane linie to progi alertów regułowych; oś Y dopasowuje się do danych, więc linia progu pojawia się dopiero, gdy seria zbliży się do progu.",
   "tags": ["secure-k8s-aiops"],
   "timezone": "utc",
   "time": {"from": "now-1h", "to": "now"},
@@ -59,7 +59,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count((kube_pod_info{namespace=~\"shop|loadgen|aiops|intruder|monitoring|kube-system\"} unless on (namespace, pod) (kube_pod_status_ready{namespace=~\"shop|loadgen|aiops|intruder|monitoring|kube-system\", condition=\"true\"} == 1)) unless on (namespace, pod) (kube_pod_status_phase{namespace=~\"shop|loadgen|aiops|intruder|monitoring|kube-system\", phase=\"Succeeded\"} == 1)) or vector(0)",
+          "expr": "(count((kube_pod_info{namespace=~\"shop|loadgen|aiops|intruder|monitoring|kube-system\"} unless on (namespace, pod) (kube_pod_status_ready{namespace=~\"shop|loadgen|aiops|intruder|monitoring|kube-system\", condition=\"true\"} == 1)) unless on (namespace, pod) (kube_pod_status_phase{namespace=~\"shop|loadgen|aiops|intruder|monitoring|kube-system\", phase=\"Succeeded\"} == 1)) or vector(0)) and (min(up{job=\"kube-state-metrics\"}) == 1)",
           "instant": true,
           "range": false
         }

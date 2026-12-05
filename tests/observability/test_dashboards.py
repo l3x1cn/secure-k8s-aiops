@@ -28,6 +28,9 @@ pytestmark = pytest.mark.observability
 
 KUBE_CONTEXT = os.environ.get("KUBE_CONTEXT", "kind-secure-k8s-aiops")
 GRAFANA_URL = "http://localhost:3000"
+# Nie wysyłaj danych logowania Grafany przez proxy ze zmiennych środowiskowych.
+_GRAFANA_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 # Tag, uid i tytuły z kontraktu (docs/architektura.md), nie z plików JSON.
 TAG = "secure-k8s-aiops"
 DASHBOARDS = {
@@ -136,7 +139,7 @@ def grafana(
     request.add_unredirected_header("Authorization", auth.value)
 
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with _GRAFANA_OPENER.open(request, timeout=30) as response:
             return response.status, json.load(response)
     except urllib.error.HTTPError as error:
         # /api/ds/query zwraca błąd zapytania w treści odpowiedzi z kodem 400.
@@ -218,16 +221,22 @@ def has_data(title: str, result: JsonObject) -> bool:
     return bool(found)
 
 
-def test_three_dashboards_are_provisioned(auth: GrafanaAuth) -> None:
+@pytest.fixture(scope="module")
+def provisioned(auth: GrafanaAuth) -> dict[str, str]:
     deadline = time.monotonic() + SEARCH_WAIT_SECONDS
     found = search(auth)
     while found.keys() != DASHBOARDS.keys() and time.monotonic() < deadline:
         time.sleep(5)
         found = search(auth)
 
-    assert found == DASHBOARDS
+    return found
 
 
+def test_three_dashboards_are_provisioned(provisioned: dict[str, str]) -> None:
+    assert provisioned == DASHBOARDS
+
+
+@pytest.mark.usefixtures("provisioned")
 @pytest.mark.parametrize("uid", DASHBOARDS)
 def test_every_panel_query_runs_without_error(auth: GrafanaAuth, uid: str) -> None:
     errors = []
@@ -239,6 +248,7 @@ def test_every_panel_query_runs_without_error(auth: GrafanaAuth, uid: str) -> No
     assert not errors, "\n".join(errors)
 
 
+@pytest.mark.usefixtures("provisioned")
 def test_platform_panels_have_data(auth: GrafanaAuth) -> None:
     pending = panel_targets(auth, "platforma")
     missing = SERVICE_PANELS.difference(title for title, _ in pending)
