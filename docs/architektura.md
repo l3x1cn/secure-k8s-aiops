@@ -4,7 +4,7 @@ Ten dokument to wspólny kontrakt dla zadań T01–T36. Zmiana kontraktu wymaga 
 
 ## Diagram
 
-Stan na 24.11.2026 (`main` po T17 i T26, T20 w PR #67). Węzły z przerywaną ramką to elementy jeszcze niewdrożone: detektor (T24) i eksport cech (T20). Szczegóły przepływów, portów i alertów są w sekcjach niżej, granice zaufania w [modelu zagrożeń](bezpieczenstwo.md#aktorzy).
+Stan na 6.12.2026 (`main` po T23, T24 w PR). Szczegóły przepływów, portów i alertów są w sekcjach niżej, granice zaufania w [modelu zagrożeń](bezpieczenstwo.md#aktorzy).
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ flowchart LR
             intr["intruder (curl)"]
         end
         subgraph aiops["ns aiops · PSA restricted · default-deny"]
-            det["anomaly-detector (IsolationForest, T24)"]
+            det["anomaly-detector (z-score / IsolationForest, T24)"]
         end
         subgraph monitoring["ns monitoring"]
             prom["Prometheus"] -->|"alerty"| am["Alertmanager"] -->|"SMTP :1025"| mail["Mailpit"]
@@ -53,9 +53,6 @@ flowchart LR
     graf --> prom
     graf --> loki
     feat -.->|"query_range"| prom
-
-    classDef planned stroke-dasharray: 5 5
-    class det,feat planned
 ```
 
 ## Komponenty i wersje
@@ -72,7 +69,7 @@ flowchart LR
 | frontend, orders (Python 3.13, FastAPI) | — | shop | T05 |
 | locust (`docker.io/locustio/locust`) | 2.47.0, przypięta po digest w `deploy/base/locust/deployment.yaml` | loadgen | T18 |
 | fault-runner | — | loadgen | T08 |
-| anomaly-detector (scikit-learn) | — | aiops | T24 |
+| anomaly-detector (pandas, scikit-learn) | — | aiops | T24 |
 | intruder (`docker.io/curlimages/curl`) | 8.23.0, przypięta po digest w `deploy/base/intruder/deployment.yaml` | intruder | T12 |
 
 Narzędzia CLI w `mise.toml` (T02): Python 3.13.16, kind 0.33.0, kubectl 1.37.1, helm 4.3.1, kustomize 5.8.3, cilium-cli 0.20.1, hubble 1.20.2 (`github:cilium/hubble`), trivy 0.76.0, gitleaks 8.30.1, kubeconform 0.8.0, promtool 3.15.0, uv 0.13.7, ruff 0.17.3 (T06), yq 4.54.1 (T19); opentofu 1.13.1 dla rozszerzenia T33.
@@ -94,6 +91,7 @@ Obrazy budowane w projekcie nazywają się `ghcr.io/l3x1cn/secure-k8s-aiops/<naz
 | frontend | `services/frontend/Dockerfile` | T05 |
 | orders | `services/orders/Dockerfile` | T05, T08 |
 | fault-runner | `chaos/Dockerfile` | T08 |
+| anomaly-detector | `aiops/Dockerfile` | T24 |
 
 - Lokalnie `make images` buduje tag `:dev` i ładuje go do węzłów kind (overlay `local`).
 - CI, workflow Images (`.github/workflows/images.yml`, T10, T15):
@@ -109,7 +107,7 @@ Obrazy budowane w projekcie nazywają się `ghcr.io/l3x1cn/secure-k8s-aiops/<naz
 - Manifesty: wymagany job `manifests` w `ci.yml` uruchamia też `make trivy-config` (`trivy config deploy/`, HIGH i CRITICAL blokują; ta sama reguła `.trivyignore`). Wynik trafia do artefaktu `trivy-config`, a job `sarif` w `ci.yml` wysyła go do code scanning (kategoria `trivy-config`).
 - Pakiety w GHCR są publiczne, więc obraz pobiera się bez logowania. Pierwsza publikacja nowego obrazu tworzy pakiet prywatny, a API GitHuba nie zmienia widoczności. Właściciel repozytorium przełącza więc pakiet ręcznie w UI (Package settings → Danger Zone → Change visibility → Public). Tej zmiany nie da się cofnąć.
 - Ryzyko szczątkowe R6 ([model zagrożeń](bezpieczenstwo.md#ryzyka-szczątkowe), T07): tag `sha-<7 znaków>` jest mutowalny i niepodpisany, a pakiet połączony z repozytorium dziedziczy jego uprawnienia. Publikację tylko z `main` wymusza więc wyłącznie workflow, nie rejestr: współpracownik z uprawnieniem zapisu albo skradziony PAT może nadpisać tag obrazem z backdoorem bez review. Atestacja provenance (BuildKit) nie jest podpisana i nikt jej nie weryfikuje przy wdrożeniu. Dlatego wdrożenie ma używać digestu, nie samego tagu; podpisaną atestację (`actions/attest-build-provenance` z weryfikacją `gh attestation verify`) rozważymy, gdy deploy z GHCR stanie się realny (T29).
-- Nowy obraz (np. anomaly-detector w T24) dopisuje się w sześciu miejscach: matrixy jobów `build`, `push` i `sarif` w `images.yml`, cel `images` w `Makefile`, lista `images:` (`newTag: dev`) w `deploy/overlays/local/kustomization.yaml` i tabela powyżej. Końcowy etap jego Dockerfile'a ma `apt-get upgrade` i usunięcie pip jak w `services/frontend/Dockerfile`, bo bez nich obraz nie przejdzie bramki. Ruleset się nie zmienia.
+- Nowy obraz dopisuje się w sześciu miejscach: matrixy jobów `build`, `push` i `sarif` w `images.yml`, cel `images` w `Makefile`, lista `images:` (`newTag: dev`) w `deploy/overlays/local/kustomization.yaml` i tabela powyżej. Końcowy etap jego Dockerfile'a ma `apt-get upgrade` i usunięcie pip jak w `services/frontend/Dockerfile`, bo bez nich obraz nie przejdzie bramki. Ruleset się nie zmienia.
 
 ## Namespace'y i Pod Security
 
@@ -221,8 +219,8 @@ Reguły wskazują pody etykietami, a namespace'y etykietą `kubernetes.io/metada
 Nowy workload w shop, loadgen albo aiops dopisuje wiersz w tablicy przepływów i reguły w `deploy/base/networkpolicies/`; bez nich ma tylko DNS.
 
 Test: `tests/security/test_network_policies.py` (marker `security`). Sonda w podzie źródłowym trwa najwyżej 5 s; Cilium porzuca odrzucony pakiet bez odpowiedzi, więc odrzucenie to przekroczenie czasu. Test sprawdza:
-- dozwolone: frontend → orders (`POST /order` frontendu), fault-runner → orders `/healthz`, fault-runner → frontend, locust → frontend, intruder → frontend;
-- odrzucane: intruder → orders, orders → frontend, locust → orders, orders → internet, frontend → internet, fault-runner → internet, locust → internet (1.1.1.1:443; bez wyjścia klastra do internetu przypadki z internetem są pomijane);
+- dozwolone: frontend → orders (`POST /order` frontendu), fault-runner → orders `/healthz`, fault-runner → frontend, locust → frontend, intruder → frontend, anomaly-detector → Prometheus (`/-/ready`), anomaly-detector → Loki (`/ready`);
+- odrzucane: intruder → orders, orders → frontend, locust → orders, anomaly-detector → Grafana (monitoring bez polityk ingress, odrzuca polityka egress detektora), orders, frontend, fault-runner, locust i anomaly-detector → internet (1.1.1.1:443; bez wyjścia klastra do internetu przypadki z internetem są pomijane);
 - politykę default-deny w shop, loadgen i aiops oraz jej skutek: pod bez własnej reguły (`t26-unlisted`, tworzony na czas testu z obrazem orders i `python -m http.server 8080`) nie przyjmuje połączenia od intrudera;
 - odrzucenie intruder → orders z powodem `POLICY_DENIED` w Hubble.
 
@@ -239,7 +237,7 @@ W kube-system NetworkPolicy `hubble-relay-ui-ingress` (T03, `platform/cilium/hub
 ## Kontrakt metryk i logów
 
 - **Aplikacje.** `http_requests_total{method,route,status}`, histogram `http_request_duration_seconds{method,route}` (kubełki z granicą 0.3 s, progiem HighLatency) i domyślne metryki procesu z `prometheus_client`. `route` to szablon trasy (`/orders/{order_id}`), dla nieznanych ścieżek `unmatched`. `method` to `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, a każda inna metoda to `OTHER`. Żądania `/healthz` i `/metrics` nie trafiają do metryk ani logów żądań. ServiceMonitor nadaje etykiety `namespace` i `service`. Implementacja: pakiet `libs/observability` (T05).
-- **Logi.** Jedna linia JSON na zdarzenie na stdout, pola: `ts`, `level` (`DEBUG`, `INFO`, `WARNING`, `ERROR`), `service`, `route`, `status`, `duration_ms`, `msg`. Pola spoza żądania (`route`, `status`, `duration_ms`) mają wartość `null`; wyjątek dodaje pole `exc` ze śladem stosu. Żądania z odpowiedzią 4xx mają `level` = `WARNING`, 5xx = `ERROR`.
+- **Logi.** Jedna linia JSON na zdarzenie na stdout, pola: `ts`, `level` (`DEBUG`, `INFO`, `WARNING`, `ERROR`), `service`, `route`, `status`, `duration_ms`, `msg`. Pola spoza żądania (`route`, `status`, `duration_ms`) mają wartość `null`; wyjątek dodaje pole `exc` ze śladem stosu. Żądania z odpowiedzią 4xx mają `level` = `WARNING`, 5xx = `ERROR`. Pola spoza kontraktu dodaje `extra={"fields": {...}}` (log analizy detektora, T24); klucze kontraktu, także `exc`, są zarezerwowane.
 - **Zbieranie (T16).** kube-prometheus-stack w monitoring (`make observability`, krok `make up`; wartości w `deploy/observability/values/kube-prometheus-stack.yaml`). Prometheus zbiera wszystkie ServiceMonitory, PodMonitory i PrometheusRule w klastrze (bez selektora release'u), także Cilium i Hubble z kube-system. Scrape co 15 s, retencja 3 dni (najwyżej 4 GB) na PVC 5 Gi, więc dane przeżywają restart poda. W kind kube-controller-manager, kube-scheduler, etcd i kube-proxy wystawiają metryki tylko na `127.0.0.1` węzła, więc chart ich nie monitoruje (bez celów stale `down` i fałszywych alertów). ServiceMonitory `frontend` i `orders` leżą obok Service (`deploy/base/<usługa>/servicemonitor.yaml`).
 - **Reguły nagrywające (T16).** PrometheusRule `recording-rules` (`deploy/observability/recording-rules.yaml`), etykiety `namespace="shop"` i `service` ∈ {frontend, orders}, krok 30 s. To jedyne wejście dla alertów regułowych i cech ML. `service` dla metryk kontenera to nazwa kontenera aplikacji, dla sieci poda złączenie z `kube_pod_container_info`, dla Hubble `source_workload`/`destination_workload`. Reguły `http_*` mają serie od pierwszego obsłużonego żądania; bez ruchu `http_errors_ratio` i `http_latency_p95_seconds` mają wartość NaN. `policy_drops` bez odrzuceń ma 0. Nowe odrzucenie tworzy serię `hubble_drop_total` od wartości z pierwszego scrape'u, więc `rate` liczy dopiero kolejne odrzucenia:
 
@@ -272,6 +270,7 @@ Test: `tests/observability/test_logs.py` (marker `observability`); na działają
   - wartość w kroku t to ostatnia ewaluacja reguły w (t − 30 s, t]: `last_over_time(<reguła>{namespace="shop"}[30s])`. Brak ewaluacji (np. restart Prometheusa) daje NaN, a nie wartość sprzed kilku minut z 5-minutowego lookbacku, poza trzema cechami `http_*`, w których każda brakująca wartość (brak serii, NaN, brak ewaluacji) to 0, więc lukę widać w pozostałych cechach;
   - `http_requests_rate1m`, `http_errors_ratio_rate1m` i `http_latency_p95_seconds_1m` bez serii (przed pierwszym żądaniem usługi) albo z NaN (bez ruchu) mają 0;
   - luka to kolejne kroki z NaN w którejkolwiek cesze; `aiops.features.max_gap_seconds(frame)` podaje najdłuższą lukę każdej usługi w sekundach.
+  - klient zgłasza `PrometheusError` również dla odpowiedzi `success` o złej strukturze.
 
   Eksport: `uv run python -m aiops.export --from <ISO> --to <ISO> --out aiops/data/<nazwa>.parquet [--prometheus-url <URL>]` (czasy ISO 8601 ze strefą). Zapisuje ramkę do Parquet (pyarrow; `pd.read_parquet` przywraca indeks) i wypisuje JSON z polami `out`, `from`, `to`, `rows`, `features`, `max_gap_seconds`. Błąd Prometheusa albo brak połączenia: kod 1 bez pliku. EDA ruchu bazowego: `aiops/notebooks/02-eda.ipynb`.
 
@@ -282,7 +281,7 @@ Test: `aiops/tests` (bez klastra, `make unit`) na odpowiedziach `query_range` na
   - `isolation-forest` (model T23): `StandardScaler` + `IsolationForest(n_estimators=200, random_state=42)`, wynik = −`score_samples`; `zscore` (próba poprawy): max |z| po cechach względem poprzednich 30 min danych, niezależnie od `TRAIN_WINDOW`, z odchyleniem nie mniejszym niż `STD_FLOOR`;
   - próg = 99,5. percentyl wyników z rozgrzewki (`THRESHOLD_PERCENTILE`), flaga anomalii = wynik > próg; skala wyniku i progu zależy od detektora, więc `aiops_anomaly_score` i `aiops_anomaly_threshold` (T24), rysowane razem na dashboardzie AIOps ([„Dashboardy”](#dashboardy)), pochodzą z tego samego detektora;
   - wiersz z NaN nie ma wyniku; IsolationForest uczy się tylko na pełnych wierszach, a `zscore` nie ocenia też kroków z mniej niż 10 wcześniejszymi wartościami którejkolwiek cechy; rozgrzewka z mniej niż 10 wynikami to błąd;
-  - `zscores(frame)` daje z każdej cechy (IsolationForest: względem rozgrzewki, z tym samym `STD_FLOOR`); trzy cechy o największym |z| na początku alertu są w raporcie `aiops.score` i posłużą logowi T24.
+  - `zscores(frame)` daje z każdej cechy (IsolationForest: względem rozgrzewki, z tym samym `STD_FLOOR`); trzy cechy o największym |z| trafiają do raportu `aiops.score` na początku alertu, a do logu detektora (T24) przy przejściu w anomalię.
 
   Ocena offline: `uv run python -m aiops.train --data <plik>.parquet [--detector zscore] [--percentile <p>]` wypisuje JSON z oknem rozgrzewki (`from`, `to`), liczbą wyników (`rows`) i progiem każdej usługi; modelu nie zapisuje. `uv run python -m aiops.score --data <plik>.parquet --labels reports/runs/<id>/labels.jsonl [te same opcje]` uczy tak samo, liczy alerty `for: 1m` na całej siatce i uwzględnia te, które zaczynają się po rozgrzewce, i wypisuje raport JSON: progi, `scored_share` i `flagged_share` (odsetki ocenianych kroków z wynikiem i z flagą), oceniany zakres (`scored`), `detected` z `scenarios`, `false_alarms`, `false_alarms_per_hour`, `detections` (alert, opóźnienie i `scored_share` okna wykrycia każdej etykiety) i `alerts` (usługa, początek, okno, `top_features`). Mianownikiem odsetków usług i godzin są wszystkie kroki ocenianego zakresu, także bez wyniku. Pokrycie okna wykrycia liczy się względem wszystkich kroków w tym oknie dla usługi docelowej.
 
@@ -290,17 +289,62 @@ Test: `aiops/tests` (bez klastra, `make unit`) na odpowiedziach `query_range` na
 
 Test: `aiops/tests/test_model.py`, `test_evaluation.py`, `test_train.py` i `test_score.py` (bez klastra, `make unit`) na syntetycznym ruchu w skali z klastra (fixtura `synthetic` w `aiops/tests/conftest.py`): potok i próg z issue T23, wykryty skok, najwyżej 1% normalnych punktów powyżej progu (IsolationForest uczony na 4 h danych, z-score na 30 min rozgrzewki), cecha stała w rozgrzewce, definicje wykrycia i fałszywego alarmu, oceniany zakres, pokrycie wynikami, błędy CLI.
 
-- **Detektor (T24).**
+- **Detektor (T24).** W namespace `aiops` działa jedna replika Deploymentu `anomaly-detector` (obraz z `aiops/Dockerfile`), z Service i ServiceMonitorem o tej samej nazwie. Port HTTP 8080: `/healthz` sprawdza proces niezależnie od gotowości modelu, `/metrics` wystawia metryki także w rozgrzewce. `honorLabels: true` zachowuje etykietę `service` metryk detektora (`frontend`, `orders`). Seriom bez własnej etykiety `service` Prometheus nadaje `service="anomaly-detector"`.
+  - Deployment ustawia `DETECTOR=zscore` (alternatywa: `isolation-forest`), `TRAIN_WINDOW=30m`, `PROMETHEUS_URL=http://prometheus-operated.monitoring.svc:9090` i `LOKI_URL=http://loki.monitoring.svc:3100`. `TRAIN_WINDOW` musi być wielokrotnością 30 s, co najmniej `10m` dla z-score albo `5m` dla IsolationForest. Błędne `DETECTOR` lub `TRAIN_WINDOW` daje log `ERROR` i kod wyjścia 2.
+  - Rozgrzewka liczy się od startu procesu; restart zaczyna ją od nowa. Po `TRAIN_WINDOW` detektor uczy osobny model każdej usługi na przedziale [teraz − `TRAIN_WINDOW`, teraz). Nieudane pobranie cech lub za mało wyników opóźnia trening danej usługi do kolejnej próby po 30 s na przesuniętym oknie. Przy `10m` z-score nie ma zapasu: brak kroku w rozgrzewce opóźnia trening. Wytrenowany IsolationForest nie jest douczany.
+  - Co 30 s detektor pobiera cechy wspólne dla obu usług: z [teraz − 30 min, teraz] dla z-score, z ostatniego kroku dla IsolationForest. W kroku treningu pobiera dłuższe z okien treningu i oceny. `±inf` to brak ewaluacji, jak NaN; bez wyniku ostatniego kroku detektor publikuje NaN i flagę 0.
+  - Limity operacji I/O to 1,5 s dla Prometheusa i 5 s dla Lokiego. To nie są limity całego kroku. Błąd pobrania cech zeruje flagi i usuwa wyniki bez zmiany gotowości modeli i znacznika czasu ostatniej oceny. Wyniki i flagi obu usług są publikowane przed zapytaniami do Lokiego; znacznik czasu jest ustawiany po fazie oceny, jeśli oceniono co najmniej jedną usługę.
 
 | Metryka | Typ | Znaczenie |
 |---|---|---|
-| `aiops_anomaly_score{service}` | gauge | wynik, większy = bardziej anomalny |
-| `aiops_anomaly_threshold{service}` | gauge | aktualny próg |
-| `aiops_anomaly{service}` | gauge | 1 = anomalia |
-| `aiops_model_ready{service}` | gauge | 1 = model wytrenowany |
-| `aiops_scoring_errors_total` | counter | błędy pobierania lub oceny |
+| `aiops_anomaly_score{service}` | gauge | wynik ostatniego kroku, większy = bardziej anomalny; początkowo NaN |
+| `aiops_anomaly_threshold{service}` | gauge | próg z rozgrzewki; NaN przed treningiem |
+| `aiops_anomaly{service}` | gauge | 1 = wynik ostatniego kroku powyżej progu; początkowo 0 |
+| `aiops_model_ready{service}` | gauge | 1 = model wytrenowany; początkowo 0 |
+| `aiops_last_evaluation_timestamp_seconds` | gauge | czas ostatniego kroku oceny (Unix, s); 0 przed pierwszą oceną |
+| `aiops_scoring_errors_total` | counter | początkowo 0; rośnie przy błędzie pobrania cech, błędzie pobrania zdarzeń i nieudanym treningu usługi |
 
 Kontener detektora w namespace `aiops` musi mieć nazwę `anomaly-detector`. Alloy przekazuje nazwę kontenera w etykiecie Loki `container`, po której panel „Logi detektora” wybiera strumienie.
+
+Przejście flagi 0 → 1 zapisuje jedną linię `WARNING` z `msg="anomaly detected: <usługa>"`. Oprócz pól kontraktu ma `target`, `detector`, `score`, `threshold`, `top_features` (trzy cechy o największym |z| jako `{feature, value, z}` z zachowanym znakiem `z`) i `events`. Loki zwraca najwyżej pięć najnowszych zdarzeń z poprzednich 10 min: `{job="loki.source.kubernetes_events", namespace="shop"} | json | type="Warning" | name=~"<usługa>-.*"`. Każde ma `ts`, `kind`, `name`, `reason`, `count`, `msg`; niepoprawna linia staje się `msg`. Pusta lista oznacza brak zdarzeń, `null` — błąd pobrania. W Grafanie (Explore, źródło Loki): `{namespace="aiops", container="anomaly-detector"} | json | target="orders"`.
+
+Pierwsza linia analizy `orders` z przebiegu `t24-s1-20261206T034133Z` (S1 nie musi wywołać zdarzeń Warning):
+
+```json
+{
+  "ts": "2026-12-06T03:43:13.516+00:00",
+  "level": "WARNING",
+  "service": "anomaly-detector",
+  "route": null,
+  "status": null,
+  "duration_ms": null,
+  "msg": "anomaly detected: orders",
+  "target": "orders",
+  "detector": "zscore",
+  "score": 13.851149786232966,
+  "threshold": 2.085904017314003,
+  "top_features": [
+    {
+      "feature": "cpu_usage_ratio_of_limit",
+      "value": 0.2836264748725422,
+      "z": 13.851149786232966
+    },
+    {
+      "feature": "http_latency_p95_seconds_1m",
+      "value": 0.044166666666666674,
+      "z": 3.9416080246913587
+    },
+    {
+      "feature": "http_requests_rate1m",
+      "value": 0.31111111111111106,
+      "z": -1.4582915748534273
+    }
+  ],
+  "events": []
+}
+```
+
+Testy: `aiops/tests/test_detector.py` i `aiops/tests/test_loki.py` (`make unit`); na klastrze `tests/observability/test_anomaly_detector.py` sprawdza etykiety `service`, gotowość modeli po rozgrzewce i zapytanie do Lokiego o zdarzenia Warning.
 
 ## Alerty
 
@@ -312,10 +356,12 @@ Kontener detektora w namespace `aiops` musi mieć nazwę `anomaly-detector`. All
 | HighLatency | rules | `service:http_latency_p95_seconds:1m > 0.3` | 2m | jw. |
 | PodRestarts | rules | `service:restarts:increase5m > 0` | 0m | jw. |
 | PolicyDeniedConnections | rules (Hubble) | `service:policy_drops:rate1m > 0` | 1m | jw. |
-| AnomalyDetected | ml | `aiops_anomaly == 1` | 1m | `detector=ml`, `severity=warning` |
+| AnomalyDetected | ml | `max by (service) (aiops_anomaly) == 1 and on () (time() - max(aiops_last_evaluation_timestamp_seconds) < 60)` | 1m | `detector=ml`, `severity=warning` |
 | IncidentConfirmed | hybrid | `aiops_anomaly == 1` i aktywny alert `detector="rules"` dla tego samego `service` | 0m | `detector=hybrid`, `severity=critical` |
 
 Alerty regułowe są w PrometheusRule `rules-baseline` (`deploy/observability/alert-rules.yaml`, T19, krok 30 s). Wejściem są tylko reguły `service:*`, więc każdy alert ma etykiety `namespace="shop"` i `service`, a adnotacje `summary` i `description` są po polsku. Bez ruchu HTTP reguły `http_errors_ratio` i `http_latency_p95` mają NaN, więc HighErrorRate i HighLatency nie wystrzelą. `make manifests` (job `manifests` w CI) sprawdza `spec` każdego PrometheusRule z wyniku `kustomize build` przez `promtool check rules`; `yq` wycina `spec` do osobnego pliku.
+
+Alert ML jest w PrometheusRule `ml-anomaly` (`deploy/observability/ml-alert-rules.yaml`, T24, krok 30 s). `max by (service)` daje jeden alert na usługę niezależnie od poda detektora. Klauzula świeżości liczy flagę tylko, gdy od oceny minęło mniej niż 60 s; bez znacznika czasu warunek alertu nie jest spełniony. Zatrzymany krok detektora może więc przedłużyć poprzednią flagę najwyżej do 60 s od ostatniej oceny: jeden dodatni wynik nie spełni `for: 1m`, dwa kolejne mogą już spełnić ten warunek.
 
 Odbiorca: Alertmanager → Mailpit (SMTP `mailpit.monitoring.svc:1025`). Konfiguracja Alertmanagera jest w wartościach chartu (`alertmanager.config` w `deploy/observability/values/kube-prometheus-stack.yaml`), więc zmienia ją `make observability`:
 - `route`: odbiorca `mailpit`, `group_by: [alertname, service]`, `group_wait: 30s`, `group_interval: 5m` (z chartu), `repeat_interval: 4h`. Watchdog i InfoInhibitor z reguł chartu idą do odbiorcy `null`. Pozostałe alerty chartu (np. KubePodCrashLooping) też trafiają do Mailpit;
@@ -325,6 +371,10 @@ Odbiorca: Alertmanager → Mailpit (SMTP `mailpit.monitoring.svc:1025`). Konfigu
 Mailpit (`deploy/observability/mailpit/`, stosuje go `make deploy`) przyjmuje pocztę na porcie 1025 i pokazuje ją w UI pod http://localhost:8025 (NodePort 30825). Trzyma najwyżej 1000 wiadomości w SQLite w `/tmp` (`emptyDir`), więc poczta znika z podem. Działa jako UID 10001, z tym samym securityContext co workloady w namespace'ach restricted, choć monitoring ma PSA privileged. Usługa `mailpit` (SMTP i HTTP) jest typu ClusterIP; UI wystawia osobna usługa `mailpit-ui` (tylko port HTTP), którą overlay `local` zmienia na NodePort 30825, tak jak frontend. Szukanie po API: `curl 'localhost:8025/api/v1/search?query=subject:PolicyDeniedConnections'`.
 
 Czas od zdarzenia do e-maila to suma: scrape (15 s), okno `rate` (1 min), krok reguł nagrywających i alertów (30 s), `for` alertu i `group_wait` (30 s). Zmierzone na kind (T19): PolicyDeniedConnections (`for: 1m`) 110–130 s od pierwszej próby intruder → orders (2 pomiary), HighErrorRate (`for: 2m`) 196 s od startu S3, osobny e-mail dla frontend i orders.
+
+Dla ML na opóźnienie składają się: scrape cAdvisora i reguły `service:*`, pętla detektora (0–30 s), scrape detektora (0–15 s), ewaluacja alertu (0–30 s), `for: 1m` i `group_wait: 30s`. W przebiegu `t24-s1-20261206T034133Z` od startu S1 do pierwszej analizy minęło 40,516 s, do pierwszej próbki flagi 57 s, do `pending` 82 s, do pierwszej próbki `firing` 147 s, a do e-maila **172,141 s**. Flagę i alert odczytano z siatki co 5 s.
+
+Surowe próbki Prometheusa i czasy z Mailpit pokazują, że w obu próbach na tym samym podzie od pierwszej podwyższonej próbki reguły CPU `orders` do e-maila mijało 155,5 s: krok detektora nastąpił 23,8 s po ewaluacji reguły, scrape odczytał flagę 13,7 s po kroku, alert wszedł w `pending` 28 s po scrape'ie, a następnie zadziałały `for: 1m` i `group_wait: 30s`. Różnica wynikała z fazy startu S1 względem ewaluacji reguły CPU: pierwsza podwyższona próbka pojawiła się po 38,7 s w pierwszej próbie i po 16,7 s w drugiej. Kryterium 180 s dotyczy jednego przebiegu przy gotowym modelu i bez alertu tej usługi przed S1; nie jest gwarancją dla każdego przebiegu. Obie próby opisuje [wynik T24](detekcja.md#wynik-w-klastrze-t24).
 
 ## Dashboardy
 
@@ -343,7 +393,7 @@ Trzy dashboardy Grafany (T22) są plikami JSON w `deploy/observability/dashboard
 - Cztery liczniki Bezpieczeństwa zależą od scrape'u źródła na końcu zakresu: `hubble-metrics` dla odrzuceń Hubble, `apiserver` dla odpowiedzi 403. Jeśli Prometheus nie ma wtedy celu tego zadania lub któryś z jego celów jest niedostępny (np. agent Cilium na jednym z trzech węzłów), licznik pokazuje „No data”, nawet gdy w zakresie zapisano zdarzenia, więc „No data” nie oznacza zera. Przy działającym scrape i braku zdarzeń pokazuje 0.
 - Sumy w zakresie czasu (`increase(…[$__range])`) i panele z `rate` nie liczą zdarzeń sprzed pierwszego scrape'u nowej serii licznika (scrape co 15 s; np. odrzuceń nowej pary źródło–cel albo odpowiedzi 403 z nową kombinacją etykiet), z tego samego powodu co `service:policy_drops:rate1m` w sekcji „Kontrakt metryk i logów”.
 - „Alerty w czasie”: `ALERTS` ma serie `firing` tylko podczas aktywności, więc zapytanie dokłada po rozwiązaniu alertu wartość 0 (`max_over_time(…[$__range]) * 0`) i pasek kończy się w chwili rozwiązania.
-- Panele `aiops_*` nie mają danych, dopóki detektor (T24) nie działa. Panele wyniku, stanu i gotowości korzystają z etykiety `service` ∈ {frontend, orders} z kontraktu detektora. ServiceMonitor nadaje celowi etykietę `service` z nazwą Service, a przy domyślnym `honorLabels: false` Prometheus przenosi etykietę `service` metryki do `exported_service`; etykieta z kontraktu musi więc przetrwać scrape (np. `honorLabels: true` w ServiceMonitorze detektora, T24).
+- Panele `aiops_*` mają dane od startu detektora (T24); wynik i próg pojawiają się po rozgrzewce. Panele wyniku, stanu i gotowości korzystają z etykiety `service` ∈ {frontend, orders}. Przy domyślnym `honorLabels: false` Prometheus przeniósłby tę etykietę do `exported_service`; ServiceMonitor detektora zachowuje ją przez `honorLabels: true`.
 - „Logi detektora” wybierają strumienie pasujące do `{namespace="aiops", container="anomaly-detector"}`. Kontrakt T24 wymaga tej nazwy kontenera, ponieważ Alloy przekazuje ją jako etykietę `container`. Zdarzenia Kubernetes nie mają tej etykiety i trafiają do osobnego panelu „Zdarzenia Kubernetes (Warning)”.
 
 Test: `tests/observability/test_dashboards.py` (marker `observability`); na działającym klastrze `uv run --locked pytest tests/observability/test_dashboards.py`. Sprawdza, że `GET /api/search` z tagiem `secure-k8s-aiops` zwraca dokładnie trzy dashboardy z tabeli (uid i tytuł), że każde zapytanie każdego panelu wczytanego przez Grafanę wykonuje się bez błędu (`POST /api/ds/query`, ostatnia godzina) i że zapytania Platformy zwracają skończone wartości, w panelach usług dla frontend i orders (ruch Locusta; test czeka do 3 min na dane).
@@ -354,7 +404,9 @@ Zrzuty po przebiegu `chaos/run.py --scenarios S3,S5,S7 --gap 1m` (czerwone regio
 
 ![Dashboard Bezpieczeństwo: odrzucenia POLICY_DENIED intruder → orders w oknie S7, odmowy autoryzacji API i odrzucenia Pod Security (403)](img/grafana-bezpieczenstwo.png)
 
-![Dashboard AIOps: alerty regułowe i zdarzenia Warning w oknach scenariuszy; panele aiops_* czekają na detektor (T24)](img/grafana-aiops.png)
+Zrzut AIOps pochodzi z przebiegu `chaos/run.py --scenarios S1 --gap 1m` (T24, `t24-s1-20261206T034133Z`):
+
+![Dashboard AIOps: S1 w orders — wynik ponad progiem, AnomalyDetected dla orders i frontend oraz log analizy orders](img/grafana-aiops.png)
 
 ## Sekrety
 
@@ -446,7 +498,7 @@ S1 trwa 4 min, bo `HighCPU` (`for: 2m`) potrzebuje 5 kolejnych ewaluacji powyże
 ├── services/              # obrazy budowane z korzenia: docker build -f services/<nazwa>/Dockerfile .
 │   ├── frontend/          # (T05)
 │   └── orders/            # (T05, T08)
-├── aiops/                 # pakiet aiops: cechy, model, detektor, ewaluacja (T20–T25, T30); notebooks/ (T09, T20); data/ poza git (T20)
+├── aiops/                 # pakiet aiops: cechy, model, detektor (aiops/Dockerfile, obraz anomaly-detector), ewaluacja (T20–T25, T30); notebooks/ (T09, T20); data/ poza git (T20)
 ├── chaos/                 # fault-runner i run.py (T08, T21)
 ├── tests/                 # security/, observability/, e2e/ (T11–T14, T16–T18, T22, T26, T27)
 ├── scripts/               # doctor.sh (T02), secrets.sh (T04, T14, T16), manifests.sh (T06), trivy.sh (T15) i skrypty pomocnicze

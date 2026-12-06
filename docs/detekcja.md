@@ -7,6 +7,7 @@ Decyzja z prototypu na danych syntetycznych (T09, [`aiops/notebooks/01-prototyp.
 - **Metoda: IsolationForest**, zgodnie z kartą projektu: `aiops.model.IsolationForestDetector` (T23), `StandardScaler` + `IsolationForest(n_estimators=200, random_state=42)`, osobny model dla każdej usługi, uczony na rozgrzewce `TRAIN_WINDOW` (domyślnie 30 min). Wynik = −`score_samples` (większy = bardziej anomalny).
 - **Reguła progu: 99,5. percentyl wyników z okna rozgrzewki** (T23, `aiops.model.THRESHOLD_PERCENTILE`). Prototyp wybrał p95, ale na ruchu z klastra bez scenariuszy p95 daje 1,54 fałszywego alarmu na godzinę w ustalonym ruchu i 11,93 przy rosnącej pamięci orders, a p99,5 odpowiednio 0,15 i 3,31 (sekcja „Próg: p95 w prototypie, p99,5 na klastrze”). Pojedyncze przekroczenia odfiltrowuje `for: 1m` alertu `AnomalyDetected`.
 - **Wynik T23:** na przebiegu `t23-s1-s7` IsolationForest z progiem p99,5 wykrywa 2 z 7 scenariuszy przy 0,00 fałszywego alarmu na godzinę, więc kryterium T23 (co najmniej 5 z 7 przy najwyżej 2 fałszywych alarmach na godzinę) nie jest spełnione. Próba poprawy, kroczący z-score (`--detector zscore`), wykrywa 7 z 7 przy 0,00 fałszywego alarmu na godzinę. Ta ocena liczy tylko detektory ML; reguły `PodRestarts` i `PolicyDeniedConnections`, przeznaczone dla S5 i S7, oraz detektory hybrydowe (T25) oceni T30 na alertach z klastra.
+- **Detektor w klastrze (T24): kroczący z-score.** Deployment ustawia `DETECTOR=zscore`, ponieważ w ocenie T23 wykrył S1 (IsolationForest p99,5 nie wykrył S1), a kryterium T24 wymaga e-maila `AnomalyDetected` dla `orders` w ciągu 3 min od startu S1. `DETECTOR=isolation-forest` pozostaje do demonstracji metody z karty projektu i do porównań w T30; model uczy się raz po rozgrzewce.
 
 ## Jak to sprawdziliśmy
 
@@ -71,16 +72,16 @@ T23 wraca do p99,5 (`aiops.model.THRESHOLD_PERCENTILE`, decyzja z 2026-12-05) na
 
 - Na ruchu bez scenariuszy p95 daje 11,93 fałszywego alarmu na godzinę przy rosnącej pamięci orders i 1,54 w ustalonym ruchu, a p99,5 odpowiednio 3,31 i 0,15. Na przebiegu `t23-s1-s7` p95 wykrywa 2 z 7 przy 1,77 fałszywego alarmu na godzinę, a p99,5 wykrywa 2 z 7 przy 0,00.
 - Kryterium testu z issue T23 („najwyżej 1% punktów normalnych powyżej progu”) dotyczy nowych punktów, nie rozgrzewki. W ustalonym ruchu po 30 min rozgrzewki próg przekracza przy p95 7,43% punktów frontend i 12,68% punktów orders, a przy p99,5 odpowiednio 2,30% i 0,38%. p99,5 zmniejsza te odsetki, ale nie gwarantuje, że będą najwyżej 1%. Testy jednostkowe sprawdzają „≤ 1%” dla IsolationForest uczonego na 4 h danych syntetycznych (sekcja „Wyniki na klastrze (T23)”, punkt 2 przyczyn).
-- Model uczony raz nie nadąża za dryfem, więc T24 powinien okresowo uczyć go od nowa na ostatnich 30 min bez aktywnych alertów. W T23 tego nie sprawdzaliśmy.
+- IsolationForest uczony raz nie nadąża za dryfem. T24 go nie doucza; domyślnie w klastrze działa kroczący z-score, którego 30-minutowa historia przesuwa się co krok.
 
 ## Alternatywa: kroczący z-score
 
 Dla każdej cechy z = (x − średnia) / odchylenie z poprzednich 30 min, a wynik = max |z| po cechach. Odchylenie ma dolną granicę na cechę (`STD_FLOOR` w notebooku), bo `restarts` i `policy_drops` są stale zerowe.
 
 - Wynik: 7 z 7 scenariuszy, praktycznie bez fałszywych alarmów, także na trudniejszym ruchu i przy dryfie (próg p95).
-- Nie wybraliśmy go, bo karta projektu przewiduje IsolationForest.
+- W prototypie nie wybraliśmy go, bo karta projektu przewiduje IsolationForest.
 - W T23 to próba poprawy: `aiops.model.RollingZScoreDetector` (`--detector zscore`) z historią 30 min niezależnie od `TRAIN_WINDOW`, `STD_FLOOR` z notebooka i progiem p99,5 wyników z rozgrzewki. Wyniki: sekcja „Wyniki na klastrze (T23)”.
-- To samo |z| na cechę jest potrzebne w T24 do logu z 3 najważniejszymi cechami (`zscores(frame)` każdego detektora, `top_features` w raporcie `aiops.score`), więc kod się przyda w obu przypadkach.
+- `zscores(frame)` obu detektorów służy do wyboru 3 najważniejszych cech zarówno w raporcie `aiops.score`, jak i w logu detektora (T24).
 
 ## Wyniki na klastrze (T23)
 
@@ -140,10 +141,28 @@ Kroczący z-score wykrywa 7 z 7 scenariuszy przy 0,00 fałszywego alarmu na godz
 
 ### Wniosek
 
-IsolationForest z progiem p99,5 nie spełnia kryterium T23 na przebiegu `t23-s1-s7`; próba poprawy (kroczący z-score) spełnia kryterium. Wybór detektora w klastrze (IsolationForest zgodnie z kartą projektu, kroczący z-score albo IsolationForest z okresowym douczaniem) należy do T24; `aiops.model` dostarcza oba detektory (`make_detector`), a z-score potrzebuje w T24 cech z ostatnich 30 min zamiast 5.
+IsolationForest z progiem p99,5 nie spełnia kryterium T23 na przebiegu `t23-s1-s7`; kroczący z-score je spełnia. T24 wybrał kroczący z-score (sekcja „Decyzja”); `aiops.model` nadal dostarcza oba detektory (`make_detector`).
+
+## Wynik w klastrze (T24)
+
+Po wdrożeniu w lokalnym kind obie serie `aiops_model_ready` (`frontend` i `orders`) miały wartość 0 w rozgrzewce i 1 po jej zakończeniu. Pomiar S1 zaczął się z gotowymi modelami, flagą `orders` równą 0 i bez aktywności `AnomalyDetected` dla `orders` w poprzednich 30 min.
+
+Rozbicie opóźnień (`breakdown_seconds`), w sekundach od startu S1:
+
+| Przebieg | Pierwsza analiza | Pierwsza próbka flagi 1 | `pending` | Pierwsza próbka `firing` | E-mail |
+|---|---:|---:|---:|---:|---:|
+| `t24-s1-20261206T030111Z` | 62,507 | 79 | 104 | 169 | 194,153 (powyżej 180 s) |
+| `t24-s1-20261206T034133Z` | 40,516 | 57 | 82 | 147 | **172,141** |
+
+- W obu próbach krok detektora wypadł 1,3 s po poprzednim scrape'ie, a od scrape'u z flagą `1` do ewaluacji alertu minęło 28 s. Od pierwszej podwyższonej próbki reguły CPU `orders` do e-maila w obu wypadkach minęło 155,5 s. Zmieniła się faza startu S1 względem ewaluacji reguły CPU: podwyższona próbka pojawiła się po 38,7 s w pierwszej próbie (kod dowodu 1, ponad limit), a po 16,7 s w drugiej.
+- W drugiej próbie (kod dowodu 0) e-mail `[FIRING:1] AnomalyDetected orders (ml monitoring/kube-prometheus-stack-prometheus warning)` spełnił kryterium 180 s. Pierwsza analiza `orders` (`03:43:13.516 UTC`) miała `score=13.851149786232966` i `threshold=2.085904017314003`. Największe |z| miały `cpu_usage_ratio_of_limit`, `http_latency_p95_seconds_1m` i `http_requests_rate1m`. Pełna linia jest w [kontrakcie metryk i logów](architektura.md#kontrakt-metryk-i-logów), a raporty pomiarów w `reports/<run-id>-dowod.json` (poza git).
+- W obu próbach detektor oznaczył też anomalię `frontend`: największe |z| miała cecha `http_latency_p95_seconds_1m` (z odpowiednio 6,71 i 6,40 przy progu 2,4497). `AnomalyDetected` przeszedł w `firing` dla obu usług w tej samej ewaluacji, a Mailpit odebrał e-maile dla `frontend` odpowiednio 1 ms i 3 ms po wiadomościach dla `orders`. Według [definicji oceny użytej w T23](#jak-to-sprawdziliśmy) alert `frontend` nie jest fałszywym alarmem (zaczął się w oknie S1), ale nie liczy się jako wykrycie usługi docelowej `orders`. W każdej z tych dwóch prób przyszły dwa e-maile `AnomalyDetected`; w T27 i T30 należy rozróżniać je po etykiecie `service`.
+- W analizie drugiej próby `events` to `[]`. Osobne zapytanie do Lokiego nie znalazło żadnego zdarzenia Warning dla `orders` w ciągu 10 min przed tą linią, więc wzbogacenie logu o niepuste zdarzenie **nie zostało zweryfikowane na klastrze w tym przebiegu**. Samo zapytanie na klastrze sprawdza `test_events_query_is_accepted_by_loki`, a dołączenie zdarzeń do analizy pokrywają testy jednostkowe z `FakeLoki`.
+
+Między końcem jednego S1 a początkiem kolejnego należy odczekać co najmniej 30 min, aby poprzednia anomalia wypadła z historii z-score, i sprawdzić, czy dla `orders` nie ma aktywnego alertu.
 
 ## Ryzyka dla innych zadań
 
 - **S1 i HighCPU (T19, T21).** W prototypie S1 trwał 2 min i reguły nie wykryły go ani razu: `HighCPU` ma `for: 2m`, więc warunek musi być spełniony w 5 kolejnych ewaluacjach co 30 s (120–150 s zależnie od fazy ewaluacji). T21 wydłużył S1 do 4 min na podstawie modelu, w którym przy pełnym obciążeniu `service:cpu_usage_ratio_of_limit` (rate z 1 min) przekracza 0,8 od ok. 48 s po starcie awarii do ok. 12 s po jej końcu, czyli przez czas awarii minus 36 s (204 s przy 4 min). Pomiar w przebiegu `t21-pelny` (2026-11-24) temu przeczy: `service:cpu_usage_ratio_of_limit{service="orders"}` co 30 s od startu S1 wynosił 0,04; 0,01; 0,40; 1,00; 0,71; 0,75; 1,00; 1,00; 1,00; 1,00; 0,45; 0,01; 0,02. Spadek do 0,71 i 0,75 po 120 i 150 s wyzerował licznik `for`, więc `HighCPU` był tylko w stanie pending (najwyżej ok. 105 s), nie wystrzelił i nie wysłał e-maila: 4 min nie zawsze wystarczają. Dłuższy S1, krótszy `for` w `HighCPU` albo przyjęcie, że reguły nie wykrywają S1, to osobna decyzja; T21 nie zmienia reguły `HighCPU`.
 - **Dane są syntetyczne.** Skutki scenariuszy i szum wynikają z założeń prototypu. Rozkłady, korelacje i sezonowość ruchu bazowego z klastra pokazuje [`aiops/notebooks/02-eda.ipynb`](../aiops/notebooks/02-eda.ipynb) (T20); różnice co najmniej 2× względem założeń prototypu (prototyp → klaster): CPU/limit, wyraz wolny (frontend): 0,04 → 0,0028; CPU/limit na 1 żądanie/s (frontend): 0,009 → 0,0028; B wysłane na żądanie, mediana (frontend): 1600 → 759; p95 (s), wyraz wolny (frontend): 0,03 → 0,0048; p95 (s) na 1 żądanie/s (frontend): 0,0008 → −1,1e-06; udział 5xx, średnia (frontend): 0,001 → 0; CPU/limit, wyraz wolny (orders): 0,03 → 0,0026; CPU/limit na 1 żądanie/s (orders): 0,01 → 0,0026; p95 (s), wyraz wolny (orders): 0,012 → 0,0048; p95 (s) na 1 żądanie/s (orders): 0,0004 → 3,0e-07; udział 5xx, średnia (orders): 0,001 → 0. Liczby z klastra dla modelu są w sekcji „Wyniki na klastrze (T23)”; alerty z Prometheusa oceni T30.
-- **Rozgrzewka i dryf w klastrze (T24, T28).** Z `TRAIN_WINDOW=10m` (e2e w CI) IsolationForest p99,5 daje w ustalonym ruchu 2,05 fałszywego alarmu na godzinę. W pomiarze przy rosnącej pamięci orders (`baseline.parquet`) IsolationForest uczony raz na 30 min rozgrzewki daje 3,31 fałszywego alarmu na godzinę. Taki dryf może wrócić po `make up` albo po S5. Kroczący z-score potrzebuje w T24 cech z ostatnich 30 min na każdą ocenę.
+- **Rozgrzewka i dryf w klastrze (T24, T28).** Z `TRAIN_WINDOW=10m` (e2e w CI) IsolationForest p99,5 daje w ustalonym ruchu 2,05 fałszywego alarmu na godzinę. W pomiarze przy rosnącej pamięci orders (`baseline.parquet`) IsolationForest uczony raz na 30 min rozgrzewki daje 3,31 fałszywego alarmu na godzinę. Taki dryf może wrócić po `make up` albo po S5. Detektor (T24) w trybie z-score pobiera co 30 s cechy z ostatnich 30 min.
