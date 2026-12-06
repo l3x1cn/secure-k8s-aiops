@@ -1,8 +1,9 @@
 # NetworkPolicy (T12) na działającym klastrze: dozwolone i odrzucane przepływy
 # (docs/architektura.md, sekcja „Przepływy sieciowe”; manifesty w deploy/base/networkpolicies).
-# Sondy uruchamia `kubectl exec` w podzie źródłowym: python w frontend, orders, fault-runner i locust,
-# curl w intruder. Cilium porzuca odrzucony pakiet SYN bez odpowiedzi, więc odrzucenie to
-# przekroczenie czasu sondy (5 s); odmowa połączenia znaczy, że cel nie działa.
+# Sondy uruchamia `kubectl exec` w podzie źródłowym: python w frontend, orders, fault-runner,
+# locust i anomaly-detector, curl w intruder. Cilium porzuca odrzucony pakiet SYN bez
+# odpowiedzi, więc odrzucenie to przekroczenie czasu sondy (5 s); odmowa połączenia znaczy,
+# że cel nie działa.
 # Skutek default-deny (T26) sprawdza pod t26-unlisted bez własnej reguły, tworzony na czas
 # testu w shop, loadgen i aiops; tests/security/mutation_check.sh usuwa shop/default-deny
 # i wymaga, żeby ten test padł.
@@ -29,6 +30,7 @@ FRONTEND = ("shop", "frontend")
 ORDERS = ("shop", "orders")
 FAULT_RUNNER = ("loadgen", "fault-runner")
 LOCUST = ("loadgen", "locust")
+ANOMALY_DETECTOR = ("aiops", "anomaly-detector")
 INTRUDER = ("intruder", "intruder")
 DEFAULT_DENY_NAMESPACES = ["shop", "loadgen", "aiops"]
 # Etykieta spoza tablicy etykiet w architekturze, więc pod wybierają tylko default-deny
@@ -37,6 +39,9 @@ UNLISTED_POD = "t26-unlisted"
 
 ORDERS_URL = "http://orders.shop.svc:8080"
 FRONTEND_URL = "http://frontend.shop.svc:8080"
+PROMETHEUS_URL = "http://prometheus-operated.monitoring.svc:9090"
+LOKI_URL = "http://loki.monitoring.svc:3100"
+GRAFANA = ("kube-prometheus-stack-grafana.monitoring.svc", 80)
 INTERNET = ("1.1.1.1", 443)
 
 # stdout: "connected", "timeout" albo "error <wyjątek>".
@@ -103,12 +108,29 @@ ALLOWED = [
         "200",
         id="locust->frontend",
     ),
+    pytest.param(
+        ANOMALY_DETECTOR,
+        "GET",
+        f"{PROMETHEUS_URL}/-/ready",
+        "",
+        "200",
+        id="anomaly-detector->prometheus",
+    ),
+    pytest.param(
+        ANOMALY_DETECTOR,
+        "GET",
+        f"{LOKI_URL}/ready",
+        "",
+        "200",
+        id="anomaly-detector->loki",
+    ),
 ]
 INTERNET_SOURCES = [
     pytest.param(ORDERS, id="orders->internet"),
     pytest.param(FRONTEND, id="frontend->internet"),
     pytest.param(FAULT_RUNNER, id="fault-runner->internet"),
     pytest.param(LOCUST, id="locust->internet"),
+    pytest.param(ANOMALY_DETECTOR, id="anomaly-detector->internet"),
 ]
 
 
@@ -263,7 +285,14 @@ def cluster() -> None:
     result = kubectl("get", "--raw", "/readyz", check=False)
     if result.returncode != 0:
         pytest.fail(f"Klaster {KUBE_CONTEXT} niedostępny (make up): {result.stderr}")
-    for namespace, name in (FRONTEND, ORDERS, FAULT_RUNNER, LOCUST, INTRUDER):
+    for namespace, name in (
+        FRONTEND,
+        ORDERS,
+        FAULT_RUNNER,
+        LOCUST,
+        ANOMALY_DETECTOR,
+        INTRUDER,
+    ):
         kubectl(
             "wait",
             "-n",
@@ -364,6 +393,12 @@ def test_orders_to_frontend_is_denied():
 def test_locust_to_orders_is_denied():
     # Locust dociera tylko do frontendu (T18); w loadgen do orders wolno tylko fault-runnerowi.
     assert tcp_connect(LOCUST, "orders.shop.svc", 8080) == "timeout"
+
+
+def test_anomaly_detector_to_grafana_is_denied() -> None:
+    # Monitoring nie ma polityk ingress (ryzyko R1), więc odrzucenie dowodzi polityki
+    # anomaly-detector-egress: detektor łączy się tylko z Prometheusem i Lokim (T24).
+    assert tcp_connect(ANOMALY_DETECTOR, *GRAFANA) == "timeout"
 
 
 @pytest.mark.usefixtures("internet")
