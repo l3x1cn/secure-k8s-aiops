@@ -207,6 +207,7 @@ class LokiClient:
         transport: httpx.BaseTransport | None = None,
         timeout: float = REQUEST_TIMEOUT_SECONDS,
     ) -> None: ...
+
     # __enter__, __exit__, close jak w PrometheusClient
 
     def query_range(
@@ -618,7 +619,9 @@ def samples(expr: str) -> list[tuple[float, float]]:
         end=end.timestamp(),
         step=5,
     )
-    return [(float(t), float(v)) for s in body["data"]["result"] for t, v in s["values"]]
+    return [
+        (float(t), float(v)) for s in body["data"]["result"] for t, v in s["values"]
+    ]
 
 
 def iso(moment: float) -> str:
@@ -629,7 +632,9 @@ problems: list[str] = []
 report: dict[str, object] = {"run": run, "s1_start": label["start"]}
 # ALERTS_FOR_STATE: wartość próbki to początek aktywności (pending) alertu z `for`.
 active = samples('ALERTS_FOR_STATE{alertname="AnomalyDetected", service="orders"}')
-firing = samples('ALERTS{alertname="AnomalyDetected", service="orders", alertstate="firing"}')
+firing = samples(
+    'ALERTS{alertname="AnomalyDetected", service="orders", alertstate="firing"}'
+)
 if any(value < s1 for _, value in active):
     problems.append("alert AnomalyDetected orders aktywny już przed startem S1")
 pending_at = min((value for _, value in active if value >= s1), default=None)
