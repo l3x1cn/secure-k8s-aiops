@@ -16,3 +16,8 @@ spec:
     - port: http
       path: /metrics
       honorLabels: true
+      # Tylko metryki detektora z /metrics; serie generowane przez Prometheusa (np. up) omijają filtr.
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: aiops_.*
+          action: keep

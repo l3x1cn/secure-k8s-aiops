@@ -7,6 +7,8 @@ Findings: 4 (0 CRITICAL, 0 HIGH, 1 MEDIUM, 3 LOW)
 Gałąź `t24-serwis-anomaly-detector`, zakres `7c6900f..HEAD`, dostarczone z `docs/plans/2026-12-06-t24-anomaly-detector.md`. Skany sekretów nie znalazły sekretów, a ruff (check i format) nie zgłasza uwag dla 13 zmienionych plików Pythona.
 
 ### [MEDIUM] SEC-001: A forged Loki event line crashes the detector and blinds ML detection for each warm-up
+**Status:** ✅ Fixed (2026-12-06)
+
 
 **ID:** SEC-001
 **Location:** `aiops/src/aiops/detector.py:289`
@@ -59,6 +61,8 @@ def _event(entry: LogEntry) -> dict[str, object]:
 ---
 
 ### [LOW] SEC-002: honorLabels lets a compromised detector forge any job's or namespace's metrics
+**Status:** ✅ Fixed (2026-12-06)
+
 
 **ID:** SEC-002
 **Location:** `deploy/base/anomaly-detector/servicemonitor.yaml:18`
@@ -92,6 +96,8 @@ Note: `aiops_scoring_errors_total` also matches `aiops_.*`, but `up` and the scr
 ---
 
 ### [LOW] SEC-003: Nothing alerts when the ML detector stops evaluating
+**Status:** ✅ Fixed (2026-12-06)
+
 
 **ID:** SEC-003
 **Location:** `deploy/observability/ml-alert-rules.yaml:19`
@@ -126,6 +132,8 @@ Add health alerts to the `ml-anomaly` group: detector restart, evaluation going 
 ---
 
 ### [LOW] MAINT-001: HELP text of aiops_last_evaluation_timestamp_seconds says both services were evaluated
+**Status:** ✅ Fixed (2026-12-06)
+
 
 **ID:** MAINT-001
 **Location:** `aiops/src/aiops/detector.py:123`

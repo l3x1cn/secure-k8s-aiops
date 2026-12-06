@@ -128,7 +128,7 @@ Przerwa `--gap` trwa przed każdym scenariuszem i po ostatnim. Każde okno dosta
 
 ### Alerty (Mailpit)
 
-Alertmanager wysyła każdy alert e-mailem do Mailpit: http://localhost:8025 (UI, NodePort 30825). Alerty regułowe są w `deploy/observability/alert-rules.yaml`, alert ML `AnomalyDetected` w `deploy/observability/ml-alert-rules.yaml`, a routing w `alertmanager.config` w `deploy/observability/values/kube-prometheus-stack.yaml` (zmiana: `make observability`). Opis i progi: [docs/architektura.md](docs/architektura.md#alerty).
+Alertmanager wysyła każdy alert e-mailem do Mailpit: http://localhost:8025 (UI, NodePort 30825). Alerty regułowe są w `deploy/observability/alert-rules.yaml`, a `AnomalyDetected` i alerty stanu detektora w `deploy/observability/ml-alert-rules.yaml`. Routing jest w `alertmanager.config` w `deploy/observability/values/kube-prometheus-stack.yaml` (zmiana: `make observability`). Opis i progi: [docs/architektura.md](docs/architektura.md#alerty).
 
 ```bash
 # PolicyDeniedConnections: 2 min prób intruder → orders; e-mail po ok. 2 min

@@ -63,6 +63,7 @@ MIN_WINDOW = {
 EVENTS_LOOKBACK = pd.Timedelta(minutes=10)
 EVENTS_LIMIT = 5
 EVENT_FIELDS = ("kind", "name", "reason", "count", "msg")
+_MAX_EVENT_LINE = 16 * 1024
 
 logger = logging.getLogger(__name__)
 
@@ -120,8 +121,8 @@ class Metrics:
         )
         self.evaluated_at = Gauge(
             "aiops_last_evaluation_timestamp_seconds",
-            "Czas (unix, s) ostatniego kroku, w którym wyniki obu usług zostały "
-            "ocenione na świeżych cechach; 0 przed pierwszą oceną",
+            "Czas (unix, s) ostatniego kroku, w którym detektor ocenił co najmniej "
+            "jedną usługę na świeżych cechach; 0 przed pierwszą oceną",
             registry=self.registry,
         )
         self.errors = Counter(
@@ -283,18 +284,29 @@ class DetectorService:
         )
 
 
-def _event(entry: LogEntry) -> dict[str, object]:
-    try:
-        event = json.loads(entry.line)
-    except ValueError:
-        event = None
-    if not isinstance(event, dict):
-        event = {"msg": entry.line}
+def _event_scalar(value: object) -> str | int | float | bool | None:
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    return value if isinstance(value, (str, int, bool)) else None
 
-    return {
-        "ts": entry.timestamp.isoformat(),
-        **{key: event.get(key) for key in EVENT_FIELDS},
-    }
+
+def _event(entry: LogEntry) -> dict[str, object]:
+    event: object = None
+    if len(entry.line) <= _MAX_EVENT_LINE:
+        try:
+            event = json.loads(entry.line)
+        except (ValueError, RecursionError):
+            event = None
+
+    fields: dict[str, object] = {"ts": entry.timestamp.isoformat()}
+    if isinstance(event, dict):
+        for key in EVENT_FIELDS:
+            fields[key] = _event_scalar(event.get(key))
+    else:
+        for key in EVENT_FIELDS:
+            fields[key] = None
+        fields["msg"] = entry.line[:_MAX_EVENT_LINE]
+    return fields
 
 
 class _QuietHandler(WSGIRequestHandler):

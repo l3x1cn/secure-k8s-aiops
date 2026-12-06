@@ -437,12 +437,23 @@ def test_evaluates_both_services_before_first_loki_query(
     assert loki.snapshots == [(1, 1, at(130).timestamp())] * 2
 
 
+@pytest.mark.parametrize(
+    ("line", "message_limit"),
+    [
+        pytest.param("not json", None, id="invalid-json"),
+        pytest.param("[" * 4_000 + "0" + "]" * 4_000, None, id="deep-under-limit"),
+        pytest.param("[" * 10_000 + "0" + "]" * 10_000, 16_384, id="deep-over-limit"),
+        pytest.param('{"kind":"Pod"}' + " " * 16_384, 16_384, id="oversized-object"),
+    ],
+)
 def test_malformed_event_line_keeps_analysis(
     make_service: ServiceFactory,
     saturation: pd.DataFrame,
     logs: Callable[[], list[dict]],
+    line: str,
+    message_limit: int | None,
 ) -> None:
-    service, _, _, _ = make_service(saturation, [(at(129), "not json")])
+    service, _, _, _ = make_service(saturation, [(at(129), line)])
     service.step(at(60))
     service.step(at(130))
 
@@ -454,7 +465,30 @@ def test_malformed_event_line_keeps_analysis(
             "name": None,
             "reason": None,
             "count": None,
-            "msg": "not json",
+            "msg": line[:message_limit],
+        }
+    ]
+
+
+def test_event_fields_keep_only_json_scalars(
+    make_service: ServiceFactory,
+    saturation: pd.DataFrame,
+    logs: Callable[[], list[dict]],
+) -> None:
+    line = '{"kind":"Pod","name":["orders-1"],"reason":{},"count":1e999,"msg":"probe failed"}'
+    service, _, _, _ = make_service(saturation, [(at(129), line)])
+    service.step(at(60))
+    service.step(at(130))
+
+    [entry] = analyses(logs)
+    assert entry["events"] == [
+        {
+            "ts": at(129).isoformat(),
+            "kind": "Pod",
+            "name": None,
+            "reason": None,
+            "count": None,
+            "msg": "probe failed",
         }
     ]
 
