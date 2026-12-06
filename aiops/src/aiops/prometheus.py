@@ -6,6 +6,7 @@ http://prometheus-operated.monitoring.svc:9090.
 
 from dataclasses import dataclass
 from datetime import datetime
+from math import isfinite
 from typing import Self
 
 import httpx
@@ -15,7 +16,7 @@ REQUEST_TIMEOUT_SECONDS = 30.0
 
 
 class PrometheusError(Exception):
-    """Prometheus nieosiągalny albo odpowiedź API inna niż sukces."""
+    """Prometheus nieosiągalny, zwrócił błąd albo niepoprawną odpowiedź."""
 
 
 @dataclass(frozen=True)
@@ -30,11 +31,15 @@ class RangeSeries:
 
 
 class PrometheusClient:
-    def __init__(self, url: str, transport: httpx.BaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        url: str,
+        transport: httpx.BaseTransport | None = None,
+        timeout: float = REQUEST_TIMEOUT_SECONDS,
+    ) -> None:
         """`transport` podmienia połączenia HTTP w testach."""
-        self._client = httpx.Client(
-            base_url=url, timeout=REQUEST_TIMEOUT_SECONDS, transport=transport
-        )
+
+        self._client = httpx.Client(base_url=url, timeout=timeout, transport=transport)
 
     def __enter__(self) -> Self:
         return self
@@ -73,12 +78,56 @@ class PrometheusClient:
             raise PrometheusError(
                 f"prometheus responded {response.status_code}: {detail}"
             )
-        return [_range_series(item) for item in body["data"]["result"]]
+
+        try:
+            data = body["data"]
+            if not isinstance(data, dict):
+                raise TypeError("data is not an object")
+            result = data["result"]
+            if not isinstance(result, list):
+                raise TypeError("result is not a list")
+            return [_range_series(item) for item in result]
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise PrometheusError(
+                f"prometheus returned an invalid response ({response.status_code}): {exc!r}"
+            ) from exc
 
 
-def _range_series(item: dict) -> RangeSeries:
-    index = pd.to_datetime([t for t, _ in item["values"]], unit="s", utc=True)
-    values = pd.Series(
-        [float(v) for _, v in item["values"]], index=index, dtype="float64"
+def _range_series(item: object) -> RangeSeries:
+    if not isinstance(item, dict):
+        raise TypeError("series is not an object")
+    labels = item["metric"]
+    if not isinstance(labels, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in labels.items()
+    ):
+        raise TypeError(f"metric is not a label map: {labels!r}")
+    pairs = item["values"]
+    if not isinstance(pairs, list):
+        raise TypeError("values is not a list")
+
+    timestamps: list[int | float] = []
+    samples: list[float] = []
+    for pair in pairs:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise TypeError("sample is not a timestamp/value pair")
+        timestamp, value = pair
+        if (
+            not isinstance(timestamp, (int, float))
+            or isinstance(timestamp, bool)
+            or (isinstance(timestamp, float) and not isfinite(timestamp))
+        ):
+            raise ValueError(f"invalid sample timestamp: {timestamp!r}")
+        if not isinstance(value, str):
+            raise TypeError(f"sample value is not a string: {value!r}")
+        timestamps.append(timestamp)
+        samples.append(float(value))
+
+    index = pd.to_datetime(timestamps, unit="s", utc=True)
+    if index.hasnans:
+        raise ValueError("invalid sample timestamp")
+    if not index.is_unique:
+        raise ValueError("duplicate sample timestamps")
+
+    return RangeSeries(
+        labels=labels, values=pd.Series(samples, index=index, dtype="float64")
     )
-    return RangeSeries(labels=item["metric"], values=values)
