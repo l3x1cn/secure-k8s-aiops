@@ -1,0 +1,32 @@
+# Alert ML (T24) z docs/architektura.md („Alerty”): AnomalyDetected z detektora anomaly-detector (aiops_anomaly).
+# max by (service) daje jeden alert na usługę niezależnie od poda detektora (restart, rollout),
+# więc poza alertname alert ma tylko etykiety service, detector i severity.
+# Flaga liczy się do for: 1m tylko przy ocenie sprzed mniej niż 60 s (krok pętli 30 s + scrape 15 s).
+# Zatrzymany krok przedłuża flagę najwyżej do 60 s od ostatniej oceny: pojedynczy wynik nie spełni for: 1m,
+# ale dwa kolejne dodatnie wyniki mogą już je spełnić. Bez próbki znacznika czasu nie ma alertu.
+# Sprawdzenie składni: make manifests (promtool check rules).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ml-anomaly
+  labels:
+    app.kubernetes.io/part-of: secure-k8s-aiops
+spec:
+  groups:
+    - name: ml-anomaly
+      interval: 30s
+      rules:
+        - alert: AnomalyDetected
+          expr: >-
+            max by (service) (aiops_anomaly) == 1
+            and on () (time() - max(aiops_last_evaluation_timestamp_seconds) < 60)
+          for: 1m
+          labels:
+            detector: ml
+            severity: warning
+          annotations:
+            summary: "{{ $labels.service }}: anomalia wykryta przez model ML"
+            description: >-
+              Detektor anomalii (anomaly-detector) zgłasza wynik usługi {{ $labels.service }} powyżej progu
+              od co najmniej 1 min, a ostatnia ocena ma mniej niż 60 s. Trzy cechy o największym |z| i ostatnie
+              zdarzenia Warning są w logu detektora (dashboard AIOps, panel „Logi detektora”).

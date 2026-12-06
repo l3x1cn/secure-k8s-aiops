@@ -9,5 +9,6 @@ resources:
   - intruder
   - frontend
   - orders
-  # Reguły nagrywające i inne zasoby w monitoring (T16–T22).
+  - anomaly-detector
+  # Reguły, Mailpit i dashboardy w monitoring (T16–T24).
   - ../observability
