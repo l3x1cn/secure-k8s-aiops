@@ -54,6 +54,14 @@ STD_FLOOR = pd.Series(
 ZSCORE_HISTORY = pd.Timedelta(minutes=30)
 Z_MIN_HISTORY = 10
 DETECTORS = ("isolation-forest", "zscore")
+# Cechy o największym |z| w logu analizy detektora (T24) i w raporcie aiops.score.
+TOP_FEATURES = 3
+
+
+def largest_zscores(z: pd.Series, n: int = TOP_FEATURES) -> pd.Series:
+    """`n` cech o największym |z| z wiersza zscores(): wartości ze znakiem, od największego |z|."""
+
+    return z[z.abs().nlargest(n).index]
 
 
 class Detector(Protocol):

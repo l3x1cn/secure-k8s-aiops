@@ -28,11 +28,14 @@ from aiops.evaluation import (
     load_labels,
     matching_label,
 )
-from aiops.model import TRAIN_WINDOW_ENV, load_features, train_services, train_window
+from aiops.model import (
+    TRAIN_WINDOW_ENV,
+    largest_zscores,
+    load_features,
+    train_services,
+    train_window,
+)
 from aiops.train import add_model_arguments
-
-# Cechy o największym |z| w kroku początku alertu (ten sam wybór zrobi log T24).
-TOP_FEATURES = 3
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -105,8 +108,7 @@ def main(
             for start in starts:
                 alert = Alert(service, start)
                 alerts.append(alert)
-                top = zscores.loc[start].abs().nlargest(TOP_FEATURES)
-                top_features[alert] = top.index.tolist()
+                top_features[alert] = largest_zscores(zscores.loc[start]).index.tolist()
 
     evaluation = evaluate(alerts, labels, scored_from, scored_to)
     report = {
