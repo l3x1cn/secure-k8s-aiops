@@ -144,3 +144,28 @@ def test_non_request_logs_keep_contract_shape(log_stream):
     assert CONTRACT_FIELDS <= entry.keys()
     assert entry["level"] == "ERROR"
     assert (entry["route"], entry["status"], entry["duration_ms"]) == (None, None, None)
+
+
+def test_extra_fields_follow_contract_fields(log_stream: io.StringIO) -> None:
+    fields = {"target": "orders", "top_features": [{"feature": "cpu", "z": 48.3}]}
+    logging.getLogger("demo").warning(
+        "anomaly detected: orders",
+        extra={"fields": {**fields, "service": "spoofed", "exc": "fake traceback"}},
+    )
+    [entry] = log_lines(log_stream)
+    assert CONTRACT_FIELDS <= entry.keys()
+    assert entry["service"] == "demo"  # pole kontraktu nie daje się nadpisać
+    assert "exc" not in entry  # exc tylko z prawdziwego wyjątku
+    assert {key: entry[key] for key in fields} == fields
+    assert list(entry)[-2:] == ["target", "top_features"]  # dodatkowe pola na końcu
+
+
+def test_extra_fields_do_not_replace_real_exception(log_stream: io.StringIO) -> None:
+    try:
+        raise RuntimeError("boom")
+    except RuntimeError:
+        logging.getLogger("demo").exception(
+            "failed", extra={"fields": {"exc": "fake traceback"}}
+        )
+    [entry] = log_lines(log_stream)
+    assert "RuntimeError: boom" in entry["exc"]
