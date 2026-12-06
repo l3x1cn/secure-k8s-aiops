@@ -47,6 +47,8 @@ jobs:
             dockerfile: services/orders/Dockerfile
           - image: fault-runner
             dockerfile: chaos/Dockerfile
+          - image: anomaly-detector
+            dockerfile: aiops/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,6 +128,8 @@ jobs:
             dockerfile: services/orders/Dockerfile
           - image: fault-runner
             dockerfile: chaos/Dockerfile
+          - image: anomaly-detector
+            dockerfile: aiops/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -203,7 +207,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [frontend, orders, fault-runner]
+        image: [frontend, orders, fault-runner, anomaly-detector]
     steps:
       # upload-sarif czyta commit z checkoutu.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
