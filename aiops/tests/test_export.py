@@ -1,4 +1,6 @@
 import json
+from datetime import datetime
+from pathlib import Path
 
 import httpx
 import pandas as pd
@@ -89,18 +91,55 @@ def test_prometheus_error_is_reported_without_file(window, tmp_path, capsys):
     assert not out.exists()
 
 
+def invalid_success(data: object) -> tuple[httpx.Response, list[str]]:
+    return httpx.Response(200, json={"status": "success", "data": data}), [
+        "200",
+        "invalid response",
+    ]
+
+
+def orders_samples(values: object) -> dict[str, object]:
+    return {"result": [{"metric": {"service": "orders"}, "values": values}]}
+
+
 @pytest.mark.parametrize(
     ("response", "expected"),
     [
         (httpx.Response(502, text="<html>Bad Gateway</html>"), ["502", "Bad Gateway"]),
         (httpx.Response(401, json={"error": "unauthorized"}), ["401", "unauthorized"]),
         (httpx.Response(200, json=["not", "an", "object"]), ["200", '["not"']),
+        invalid_success({}),
+        invalid_success(orders_samples([["x", "1"]])),
+        invalid_success({"result": [{"metric": [], "values": []}]}),
+        invalid_success({"result": {}}),
+        invalid_success({"result": [[]]}),
+        invalid_success(orders_samples({})),
+        invalid_success(orders_samples([[1]])),
+        invalid_success(orders_samples([[None, "1"]])),
+        invalid_success(orders_samples([[1, "1"], [1, "2"]])),
     ],
-    ids=["body-not-json", "error-without-error-type", "json-not-object"],
+    ids=[
+        "body-not-json",
+        "error-without-error-type",
+        "json-not-object",
+        "success-without-result",
+        "success-with-bad-sample",
+        "success-with-bad-metric",
+        "success-with-non-list-result",
+        "success-with-non-object-series",
+        "success-with-non-list-values",
+        "success-with-short-sample",
+        "success-with-null-timestamp",
+        "success-with-duplicate-timestamps",
+    ],
 )
 def test_unusual_error_response_is_reported_without_file(
-    window, tmp_path, capsys, response, expected
-):
+    window: tuple[datetime, datetime],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    response: httpx.Response,
+    expected: list[str],
+) -> None:
     start, end = window
     out = tmp_path / "baseline.parquet"
 

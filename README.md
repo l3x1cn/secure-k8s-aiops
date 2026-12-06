@@ -53,7 +53,7 @@ Kroki `make up` w tej kolejności; każdy działa też osobno:
 make cluster        # kind (control-plane + 2 workery) z Cilium i Hubble
 make secrets        # namespace'y i brakujące sekrety; wartości nie trafiają na dysk ani na ekran
 make observability  # w monitoring (najpierw make secrets): kube-prometheus-stack (Prometheus, Alertmanager, Grafana), Loki i Alloy
-make images         # obrazy :dev frontend, orders i fault-runner, załadowane do kind
+make images         # obrazy :dev frontend, orders, fault-runner i anomaly-detector, załadowane do kind
 make deploy         # overlay deploy/overlays/local (z ServiceMonitorami, regułami i Mailpit); czeka na gotowość Deploymentów
 ```
 
@@ -76,7 +76,7 @@ Testy na działającym klastrze (`make test-security` i `tests/security/mutation
 make test-security                          # testy z markerem security: RBAC (T11), NetworkPolicy (T12, T26), Pod Security (T13), sekrety (T14); wyniki w reports/junit-security.xml i reports/security.html
 bash tests/security/mutation_check.sh       # test mutacyjny (T26, ok. 3–4 min): bez shop/default-deny musi paść test poda bez reguły; polityka wraca na końcu, logi w reports/mutation-check/
 uv run --locked pytest tests/security       # te same testy bez raportów: konta usług, role zespołu, przepływy, pod bez reguły, odrzucenie poda uprzywilejowanego, securityContext podów, brak wartości sekretów w deploy/, gitleaks na historii HEAD
-uv run --locked pytest tests/observability  # metryki (T16): cele aplikacji, Hubble, reguły service:* (ok. 1 min, ruch z fault-runner spike); logi i zdarzenia (T17): źródło Loki w Grafanie, ERROR orders po fault errors, BackOff po dwóch fault crash (ok. 1 min; orders restartuje się dwa razy, e-mail PodRestarts); ruch Locust (T18): okres ok. 30 min, pomijany przez pierwsze 65 min Locusta; dashboardy (T22): trzy dashboardy z tagiem secure-k8s-aiops, zapytania paneli bez błędu, dane paneli Platformy (do 3 min po make up)
+uv run --locked pytest tests/observability  # metryki (T16): cele aplikacji, Hubble, reguły service:* (ok. 1 min, ruch z fault-runner spike); logi i zdarzenia (T17): źródło Loki w Grafanie, ERROR orders po fault errors, BackOff po dwóch fault crash (ok. 1 min; orders restartuje się dwa razy, e-mail PodRestarts); ruch Locust (T18): okres ok. 30 min, pomijany przez pierwsze 65 min Locusta; dashboardy (T22): trzy dashboardy z tagiem secure-k8s-aiops, zapytania paneli bez błędu, dane paneli Platformy (do 3 min po make up); detektor (T24): etykieta service metryk aiops_*, gotowość po rozgrzewce (ten test pomijany przez TRAIN_WINDOW + 2 min od startu kontenera), zapytanie Lokiego o zdarzenia Warning
 ```
 
 ## Usługi
@@ -89,7 +89,7 @@ docker build -f services/orders/Dockerfile -t ghcr.io/l3x1cn/secure-k8s-aiops/or
 ORDERS_API_TOKEN=dev uv run python -m frontend        # uruchomienie lokalne
 ```
 
-Manifesty są w `deploy/base/{frontend,orders,fault-runner,locust,intruder}`, konta usług i role zespołu (RBAC) w `deploy/base/rbac`, a NetworkPolicy w `deploy/base/networkpolicies`; tag obrazów budowanych w projekcie ustawia overlay. Do klastra obrazy `:dev` buduje i ładuje `make images` (krok `make up`).
+Manifesty są w `deploy/base/{frontend,orders,fault-runner,locust,intruder,anomaly-detector}`, konta usług i role zespołu (RBAC) w `deploy/base/rbac`, a NetworkPolicy w `deploy/base/networkpolicies`; tag obrazów budowanych w projekcie ustawia overlay. Do klastra obrazy `:dev` buduje i ładuje `make images` (krok `make up`).
 
 ### Ruch (Locust)
 
@@ -128,7 +128,7 @@ Przerwa `--gap` trwa przed każdym scenariuszem i po ostatnim. Każde okno dosta
 
 ### Alerty (Mailpit)
 
-Alertmanager wysyła każdy alert e-mailem do Mailpit: http://localhost:8025 (UI, NodePort 30825). Alerty regułowe są w `deploy/observability/alert-rules.yaml`, a routing w `alertmanager.config` w `deploy/observability/values/kube-prometheus-stack.yaml` (zmiana: `make observability`). Opis i progi: [docs/architektura.md](docs/architektura.md#alerty).
+Alertmanager wysyła każdy alert e-mailem do Mailpit: http://localhost:8025 (UI, NodePort 30825). Alerty regułowe są w `deploy/observability/alert-rules.yaml`, a `AnomalyDetected` i alerty stanu detektora w `deploy/observability/ml-alert-rules.yaml`. Routing jest w `alertmanager.config` w `deploy/observability/values/kube-prometheus-stack.yaml` (zmiana: `make observability`). Opis i progi: [docs/architektura.md](docs/architektura.md#alerty).
 
 ```bash
 # PolicyDeniedConnections: 2 min prób intruder → orders; e-mail po ok. 2 min
@@ -136,6 +136,8 @@ kubectl -n intruder exec deploy/intruder -- sh -c 'end=$(($(date +%s)+120)); whi
 # HighErrorRate: S3; wymaga ruchu HTTP (Locust z T18 albo fault-runner spike); e-mail po ok. 3–4 min
 kubectl -n loadgen exec deploy/fault-runner -- fault-runner fault errors --seconds 180 --param ratio=0.5
 curl -s 'localhost:8025/api/v1/search?query=subject:HighErrorRate'   # e-maile przez API Mailpit
+# AnomalyDetected: S1 po rozgrzewce detektora (30 min od startu poda); e-mail po ok. 3 min (zmierzone 172–194 s)
+uv run --locked python chaos/run.py --scenarios S1 --gap 1m
 ```
 
 ### Logi i zdarzenia (Loki)
@@ -175,6 +177,16 @@ uv run python -m aiops.export --from <start z run.json − 30 min> --to <end z r
 uv run python -m aiops.train --data aiops/data/<run-id>.parquet   # okno rozgrzewki i próg każdej usługi
 uv run python -m aiops.score --data aiops/data/<run-id>.parquet --labels reports/runs/<run-id>/labels.jsonl   # wykrycia, fałszywe alarmy na godzinę, cechy o największym |z|
 ```
+
+### Detektor anomalii (anomaly-detector)
+
+Po 30 min rozgrzewki od startu poda detektor w `aiops` ocenia co 30 s najnowszy punkt `frontend` i `orders`. Deployment domyślnie ustawia `DETECTOR=zscore` (kroczący z-score); `DETECTOR=isolation-forest` wybiera IsolationForest. Po zmianie flagi anomalii z 0 na 1 detektor loguje trzy cechy o największym |z| i ostatnie zdarzenia Warning. Metryki i konfiguracja: [docs/architektura.md](docs/architektura.md#kontrakt-metryk-i-logów).
+
+```bash
+kubectl -n aiops logs deploy/anomaly-detector
+```
+
+W Grafanie (Explore, źródło Loki): `{namespace="aiops", container="anomaly-detector"} | json | target="orders"`.
 
 ## Jak pracujemy
 

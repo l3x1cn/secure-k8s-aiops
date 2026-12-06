@@ -1,0 +1,23 @@
+# honorLabels zachowuje etykietę service metryk aiops_* (frontend, orders). Bez tego Prometheus przenosi ją do
+# exported_service, a service dostaje nazwę Service. Metryki bez etykiety service (aiops_scoring_errors_total,
+# aiops_last_evaluation_timestamp_seconds, up) mają service="anomaly-detector".
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: anomaly-detector
+  labels:
+    app.kubernetes.io/name: anomaly-detector
+    app.kubernetes.io/part-of: secure-k8s-aiops
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: anomaly-detector
+  endpoints:
+    - port: http
+      path: /metrics
+      honorLabels: true
+      # Tylko metryki detektora z /metrics; serie generowane przez Prometheusa (np. up) omijają filtr.
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: aiops_.*
+          action: keep

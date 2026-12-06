@@ -12,6 +12,8 @@ images:
     newTag: dev
   - name: ghcr.io/l3x1cn/secure-k8s-aiops/fault-runner
     newTag: dev
+  - name: ghcr.io/l3x1cn/secure-k8s-aiops/anomaly-detector
+    newTag: dev
 patches:
   # Obrazy :dev są tylko w węzłach kind (`kind load`), nie w rejestrze.
   - target:

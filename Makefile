@@ -133,7 +133,8 @@ images:
 	docker build --provenance=false -f services/frontend/Dockerfile -t $(IMAGE_REPO)/frontend:dev .
 	docker build --provenance=false -f services/orders/Dockerfile -t $(IMAGE_REPO)/orders:dev .
 	docker build --provenance=false -f chaos/Dockerfile -t $(IMAGE_REPO)/fault-runner:dev .
-	kind load docker-image --name '$(CLUSTER_NAME)' $(IMAGE_REPO)/frontend:dev $(IMAGE_REPO)/orders:dev $(IMAGE_REPO)/fault-runner:dev
+	docker build --provenance=false -f aiops/Dockerfile -t $(IMAGE_REPO)/anomaly-detector:dev .
+	kind load docker-image --name '$(CLUSTER_NAME)' $(IMAGE_REPO)/frontend:dev $(IMAGE_REPO)/orders:dev $(IMAGE_REPO)/fault-runner:dev $(IMAGE_REPO)/anomaly-detector:dev
 
 # Overlay local (namespace'y, RBAC, NetworkPolicy i aplikacje) przez kustomize z mise.toml, jak walidacja manifestów w CI (T06),
 # potem rollout Deploymentów aplikacji. Błąd kustomize daje pusty strumień, na którym kubectl apply też kończy się błędem.

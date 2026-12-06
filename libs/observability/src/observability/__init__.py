@@ -38,12 +38,18 @@ HTTP_REQUEST_DURATION = Histogram(
 )
 
 _CONTRACT_LEVELS = {"CRITICAL": "ERROR"}
+# Klucze linii logu z kontraktu (z opcjonalnym exc): pola z extra={"fields": ...} ich nie nadpisują.
+_CONTRACT_KEYS = frozenset(
+    {"ts", "level", "service", "route", "status", "duration_ms", "msg", "exc"}
+)
 
 logger = logging.getLogger("observability.http")
 
 
 class JsonFormatter(logging.Formatter):
-    """Jedna linia JSON na zdarzenie z polami kontraktu; brakujące pola mają wartość null."""
+    """Jedna linia JSON na zdarzenie z polami kontraktu; brakujące pola mają wartość
+    null, a pola z `extra={"fields": {...}}` spoza kontraktu dochodzą na końcu.
+    """
 
     def __init__(self, service: str) -> None:
         super().__init__()
@@ -63,6 +69,13 @@ class JsonFormatter(logging.Formatter):
         }
         if record.exc_info:
             entry["exc"] = self.formatException(record.exc_info)
+
+        # Pola dodatkowe zdarzenia (np. analiza anomalii detektora, T24):
+        # logger.warning(..., extra={"fields": {...}}). Klucze kontraktu są zarezerwowane.
+        for key, value in getattr(record, "fields", {}).items():
+            if key not in _CONTRACT_KEYS:
+                entry[key] = value
+
         return json.dumps(entry, ensure_ascii=False)
 
 

@@ -1,0 +1,94 @@
+# Alerty ML i stanu detektora (T24) z docs/architektura.md („Alerty”).
+# max by (service) daje jeden alert na usługę niezależnie od poda detektora (restart, rollout),
+# więc poza alertname alert ma tylko etykiety service, detector i severity.
+# Flaga liczy się do for: 1m tylko przy ocenie sprzed mniej niż 60 s (krok pętli 30 s + scrape 15 s).
+# Zatrzymany krok przedłuża flagę najwyżej do 60 s od ostatniej oceny: pojedynczy wynik nie spełni for: 1m,
+# ale dwa kolejne dodatnie wyniki mogą już je spełnić. Bez próbki znacznika czasu nie ma alertu.
+# Sprawdzenie składni: make manifests (promtool check rules).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ml-anomaly
+  labels:
+    app.kubernetes.io/part-of: secure-k8s-aiops
+spec:
+  groups:
+    - name: ml-anomaly
+      interval: 30s
+      rules:
+        - alert: AnomalyDetected
+          expr: >-
+            max by (service) (aiops_anomaly) == 1
+            and on () (time() - max(aiops_last_evaluation_timestamp_seconds) < 60)
+          for: 1m
+          labels:
+            detector: ml
+            severity: warning
+          annotations:
+            summary: "{{ $labels.service }}: anomalia wykryta przez model ML"
+            description: >-
+              Detektor anomalii (anomaly-detector) zgłasza wynik usługi {{ $labels.service }} powyżej progu
+              od co najmniej 1 min, a ostatnia ocena ma mniej niż 60 s. Trzy cechy o największym |z| i ostatnie
+              zdarzenia Warning są w logu detektora (dashboard AIOps, panel „Logi detektora”).
+        # Osobna etykieta: alerty stanu nie są detekcjami w ALERTS{detector!=""}.
+        - alert: AnomalyDetectorStale
+          expr: >-
+            max by (namespace, pod) (aiops_model_ready{namespace="aiops", job="anomaly-detector"}) == 1
+            unless on (namespace, pod)
+            (time() - max by (namespace, pod) (
+              aiops_last_evaluation_timestamp_seconds{namespace="aiops", job="anomaly-detector"}
+            ) <= 120)
+          for: 2m
+          labels:
+            component: anomaly-detector
+            severity: warning
+          annotations:
+            summary: "Detektor anomalii przestał publikować świeże oceny"
+            description: >-
+              Pod {{ $labels.pod }} ma gotowy model, ale przez co najmniej 2 min ostatnia ocena
+              miała ponad 120 s lub brakowało jej znacznika czasu. Sprawdź logi detektora
+              i jego połączenie z Prometheusem.
+        - alert: AnomalyDetectorRestarted
+          expr: >-
+            max by (namespace, pod) (
+              increase(kube_pod_container_status_restarts_total{namespace="aiops", container="anomaly-detector"}[10m])
+            ) > 0
+          for: 0m
+          labels:
+            component: anomaly-detector
+            severity: warning
+          annotations:
+            summary: "Kontener detektora anomalii zrestartował się"
+            description: >-
+              Kontener anomaly-detector w podzie {{ $labels.pod }} zrestartował się w ciągu ostatnich 10 min.
+              Po restarcie detektor od nowa przechodzi rozgrzewkę i trening.
+        - alert: AnomalyDetectorNotReady
+          expr: >-
+            min by (namespace, pod) (aiops_model_ready{namespace="aiops", job="anomaly-detector"}) == 0
+            and on (namespace, pod)
+            (time() - max by (namespace, pod) (
+              kube_pod_container_state_started{namespace="aiops", container="anomaly-detector"}
+            ) > 2700)
+          for: 0m
+          labels:
+            component: anomaly-detector
+            severity: warning
+          annotations:
+            summary: "Detektor anomalii nadal nie ma wszystkich modeli"
+            description: >-
+              W podzie {{ $labels.pod }} co najmniej jeden model nie jest gotowy mimo upływu 45 min od
+              startu kontenera (30 min rozgrzewki i 15 min zapasu). Sprawdź logi treningu i dostępność cech.
+        - alert: AnomalyDetectorScoringErrors
+          expr: >-
+            max by (namespace, pod) (
+              rate(aiops_scoring_errors_total{namespace="aiops", job="anomaly-detector"}[5m])
+            ) > 1 / 60
+          for: 5m
+          labels:
+            component: anomaly-detector
+            severity: warning
+          annotations:
+            summary: "Detektor anomalii regularnie zgłasza błędy"
+            description: >-
+              W podzie {{ $labels.pod }} średnia z ostatnich 5 min przekracza jeden błąd na minutę
+              od co najmniej 5 min. Sprawdź w logach błędy treningu oraz zapytań do Prometheusa i Lokiego.

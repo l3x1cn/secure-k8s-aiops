@@ -28,12 +28,13 @@ SERVICE_ACCOUNTS = [
     ("intruder", "intruder"),
     ("monitoring", "mailpit"),
 ]
-# Wdrożone workloady; anomaly-detector dochodzi w T24.
+# Wdrożone workloady.
 DEPLOYED_WORKLOADS = {
     ("shop", "frontend"),
     ("shop", "orders"),
     ("loadgen", "locust"),
     ("loadgen", "fault-runner"),
+    ("aiops", "anomaly-detector"),
     ("intruder", "intruder"),
     ("monitoring", "mailpit"),
 }
