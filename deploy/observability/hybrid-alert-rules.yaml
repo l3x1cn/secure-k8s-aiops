@@ -1,0 +1,37 @@
+# Alert hybrydowy (T25) z docs/architektura.md („Alerty”): reguły i ML zgodne dla tej samej usługi.
+# Warunek ML jest ten sam co w AnomalyDetected (ml-alert-rules.yaml): flaga z oceny sprzed mniej niż 60 s, ale bez for.
+# Warunek reguł: co najmniej jeden alert detector="rules" w stanie firing (seria ALERTS, którą Prometheus zapisuje
+# z grupy rules-baseline) dla tego samego service. Alert pending się nie liczy, alerty stanu detektora (component=…)
+# nie mają etykiety detector. for: 0m, bo obie strony mają już własne opóźnienie (for alertu regułowego, krok detektora).
+# Wynik ma tylko etykietę service, więc inhibit_rules z chartu (equal: [namespace, alertname]) nie wyciszają
+# ostrzeżeń HighErrorRate i AnomalyDetected: przy S3 przychodzą trzy e-maile.
+# Testy: tests/rules/incident-confirmed.test.yaml (promtool test rules w make manifests).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: hybrid-incident
+  labels:
+    app.kubernetes.io/part-of: secure-k8s-aiops
+spec:
+  groups:
+    - name: hybrid-incident
+      interval: 30s
+      rules:
+        - alert: IncidentConfirmed
+          expr: >-
+            (
+              max by (service) (aiops_anomaly) == 1
+              and on () (time() - max(aiops_last_evaluation_timestamp_seconds) < 60)
+            )
+            and on (service)
+            count by (service) (ALERTS{alertstate="firing", detector="rules"})
+          for: 0m
+          labels:
+            detector: hybrid
+            severity: critical
+          annotations:
+            summary: "{{ $labels.service }}: incydent potwierdzony przez reguły i model ML"
+            description: >-
+              Detektor anomalii oznacza usługę {{ $labels.service }} jako anomalię, a jednocześnie działa alert regułowy:
+              {{ range $i, $a := printf "ALERTS{alertstate=\"firing\", detector=\"rules\", service=\"%s\"}" $labels.service | query | sortByLabel "alertname" }}{{ if $i }}, {{ end }}{{ $a.Labels.alertname }}{{ end }}.
+              Szczegóły w dashboardzie AIOps i w logu detektora.

@@ -1,0 +1,126 @@
+# Testy jednostkowe alertu IncidentConfirmed (T25): promtool test rules w make manifests (scripts/manifests.sh).
+# rule_files to nazwa pliku ze spec PrometheusRule hybrid-incident, który skrypt wycina z kustomize build
+# (<namespace>-<nazwa>.rules.yaml) do katalogu tymczasowego razem z tym testem.
+# Serie ALERTS podajemy wprost: test sprawdza tylko warunek hybrydowy, a nie alerty regułowe z rules-baseline.
+# Krok serii i ewaluacji 30 s jak w grupie; indeks próbki n to czas n × 30 s, więc
+# aiops_last_evaluation_timestamp_seconds = 0+30x… to ocena z bieżącego kroku (świeża).
+rule_files:
+  - monitoring-hybrid-incident.rules.yaml
+
+evaluation_interval: 30s
+
+tests:
+  # S3: anomalia orders od 1 min, HighErrorRate pending od 0 min i firing od 2 min, anomalia znika po 4 min.
+  # frontend ma anomalię przez cały czas, ale bez alertu regułowego (tylko AnomalyDetected): brak incydentu.
+  - interval: 30s
+    input_series:
+      - series: 'aiops_anomaly{service="orders", namespace="aiops", pod="anomaly-detector-0"}'
+        values: '0 0 1 1 1 1 1 1 0 0'
+      - series: 'aiops_anomaly{service="frontend", namespace="aiops", pod="anomaly-detector-0"}'
+        values: '1x9'
+      - series: 'aiops_last_evaluation_timestamp_seconds{namespace="aiops", pod="anomaly-detector-0"}'
+        values: '0+30x9'
+      - series: 'ALERTS{alertname="HighErrorRate", alertstate="pending", detector="rules", namespace="shop", service="orders", severity="warning"}'
+        values: '1x3'
+      - series: 'ALERTS{alertname="HighErrorRate", alertstate="firing", detector="rules", namespace="shop", service="orders", severity="warning"}'
+        values: '_x4 1x5'
+      - series: 'ALERTS{alertname="AnomalyDetected", alertstate="firing", detector="ml", service="frontend", severity="warning"}'
+        values: '1x9'
+      # Alert stanu detektora: bez etykiety detector, nie jest detekcją.
+      - series: 'ALERTS{alertname="AnomalyDetectorRestarted", alertstate="firing", component="anomaly-detector", namespace="aiops", pod="anomaly-detector-0", severity="warning"}'
+        values: '1x9'
+    alert_rule_test:
+      # Anomalia jest, ale HighErrorRate dopiero pending.
+      - eval_time: 1m
+        alertname: IncidentConfirmed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: IncidentConfirmed
+        exp_alerts:
+          - exp_labels:
+              service: orders
+              detector: hybrid
+              severity: critical
+            exp_annotations:
+              summary: "orders: incydent potwierdzony przez reguły i model ML"
+              description: "Detektor anomalii oznacza usługę orders jako anomalię, a jednocześnie działa alert regułowy: HighErrorRate. Szczegóły w dashboardzie AIOps i w logu detektora."
+      - eval_time: 3m30s
+        alertname: IncidentConfirmed
+        exp_alerts:
+          - exp_labels:
+              service: orders
+              detector: hybrid
+              severity: critical
+            exp_annotations:
+              summary: "orders: incydent potwierdzony przez reguły i model ML"
+              description: "Detektor anomalii oznacza usługę orders jako anomalię, a jednocześnie działa alert regułowy: HighErrorRate. Szczegóły w dashboardzie AIOps i w logu detektora."
+      # Flaga orders wróciła do 0, HighErrorRate nadal firing.
+      - eval_time: 4m
+        alertname: IncidentConfirmed
+        exp_alerts: []
+
+  # Dwa alerty regułowe naraz: jeden incydent na usługę, w opisie oba alerty po nazwie.
+  - interval: 30s
+    input_series:
+      - series: 'aiops_anomaly{service="orders", namespace="aiops", pod="anomaly-detector-0"}'
+        values: '1x4'
+      - series: 'aiops_last_evaluation_timestamp_seconds{namespace="aiops", pod="anomaly-detector-0"}'
+        values: '0+30x4'
+      - series: 'ALERTS{alertname="HighLatency", alertstate="firing", detector="rules", namespace="shop", service="orders", severity="warning"}'
+        values: '1x4'
+      - series: 'ALERTS{alertname="HighErrorRate", alertstate="firing", detector="rules", namespace="shop", service="orders", severity="warning"}'
+        values: '1x4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: IncidentConfirmed
+        exp_alerts:
+          - exp_labels:
+              service: orders
+              detector: hybrid
+              severity: critical
+            exp_annotations:
+              summary: "orders: incydent potwierdzony przez reguły i model ML"
+              description: "Detektor anomalii oznacza usługę orders jako anomalię, a jednocześnie działa alert regułowy: HighErrorRate, HighLatency. Szczegóły w dashboardzie AIOps i w logu detektora."
+
+  # Zatrzymany detektor: flaga 1 zostaje w Prometheusie, ale ostatnia ocena jest z chwili 0 (≥ 60 s temu od 1 min).
+  - interval: 30s
+    input_series:
+      - series: 'aiops_anomaly{service="orders", namespace="aiops", pod="anomaly-detector-0"}'
+        values: '1x6'
+      - series: 'aiops_last_evaluation_timestamp_seconds{namespace="aiops", pod="anomaly-detector-0"}'
+        values: '0x6'
+      - series: 'ALERTS{alertname="PodRestarts", alertstate="firing", detector="rules", namespace="shop", service="orders", severity="warning"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: IncidentConfirmed
+        exp_alerts:
+          - exp_labels:
+              service: orders
+              detector: hybrid
+              severity: critical
+            exp_annotations:
+              summary: "orders: incydent potwierdzony przez reguły i model ML"
+              description: "Detektor anomalii oznacza usługę orders jako anomalię, a jednocześnie działa alert regułowy: PodRestarts. Szczegóły w dashboardzie AIOps i w logu detektora."
+      - eval_time: 1m
+        alertname: IncidentConfirmed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: IncidentConfirmed
+        exp_alerts: []
+
+  # Alert regułowy innej usługi: frontend ma HighLatency, anomalia tylko w orders.
+  - interval: 30s
+    input_series:
+      - series: 'aiops_anomaly{service="orders", namespace="aiops", pod="anomaly-detector-0"}'
+        values: '1x4'
+      - series: 'aiops_anomaly{service="frontend", namespace="aiops", pod="anomaly-detector-0"}'
+        values: '0x4'
+      - series: 'aiops_last_evaluation_timestamp_seconds{namespace="aiops", pod="anomaly-detector-0"}'
+        values: '0+30x4'
+      - series: 'ALERTS{alertname="HighLatency", alertstate="firing", detector="rules", namespace="shop", service="frontend", severity="warning"}'
+        values: '1x4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: IncidentConfirmed
+        exp_alerts: []
