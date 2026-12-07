@@ -45,10 +45,12 @@ testpaths = ["aiops", "chaos", "libs", "services"]
 # --strict-markers: literówka w markerze to błąd zbierania, a nie test po cichu pominięty przez `-m security`.
 addopts = ["--import-mode=importlib", "--strict-markers"]
 # Testy na klastrze: bezpieczeństwa (tests/security, T11–T14, T26; `make test-security` wybiera je `-m security`)
-# i obserwowalności (tests/observability, T16, T27; `-m observability`).
+# i obserwowalności (tests/observability, T16, T27; `-m observability`) oraz e2e (tests/e2e, T27; `-m e2e`).
+# `make test` uruchamia wszystkie trzy markery.
 markers = [
     "security: test bezpieczeństwa na działającym klastrze (tests/security)",
     "observability: test metryk, logów i alertów na działającym klastrze (tests/observability)",
+    "e2e: przepływ alertu awaria → e-mail w Mailpit na działającym klastrze (tests/e2e, T27)",
 ]
 
 [tool.ruff]

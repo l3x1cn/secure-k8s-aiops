@@ -23,7 +23,7 @@ IMAGE_REPO := ghcr.io/l3x1cn/secure-k8s-aiops
 # Namespace'y z Deploymentami aplikacji (etykieta app.kubernetes.io/part-of=secure-k8s-aiops), na które czeka deploy.
 APP_NAMESPACES := shop loadgen aiops intruder monitoring
 
-.PHONY: doctor lint unit gitleaks manifests trivy-config up down cluster namespaces secrets observability images deploy test-security status urls grafana-password hubble-ui hubble-relay prometheus alertmanager
+.PHONY: doctor lint unit gitleaks manifests trivy-config up down cluster namespaces secrets observability images deploy test-security test status urls grafana-password hubble-ui hubble-relay prometheus alertmanager
 
 # Sprawdza narzędzia z mise.toml, dostęp do Dockera bez sudo, pamięć Dockera, Docker Buildx, openssl i limity inotify.
 doctor:
@@ -153,6 +153,15 @@ test-security:
 	@mkdir -p reports && rm -f reports/junit-security.xml reports/security.html
 	KUBE_CONTEXT='$(KUBE_CONTEXT)' uv run --locked pytest -m security tests \
 		--junitxml=reports/junit-security.xml --html=reports/security.html --self-contained-html
+
+# Wszystkie testy na klastrze (T27): bezpieczeństwa, obserwowalności i e2e przepływu alertu (markery security,
+# observability, e2e) w jednym przebiegu pytest. Kolejność katalogów: e2e (S1 i skan intrudera, do 10 min na e-maile) przed
+# observability (fault crash restartuje orders) i security. Wymaga detektora po rozgrzewce (TRAIN_WINDOW od startu).
+# Wyniki: reports/junit.xml i reports/test.html; stare wyniki znikają przed przebiegiem.
+test:
+	@mkdir -p reports && rm -f reports/junit.xml reports/test.html
+	KUBE_CONTEXT='$(KUBE_CONTEXT)' uv run --locked pytest -m 'security or observability or e2e' tests \
+		--junitxml=reports/junit.xml --html=reports/test.html --self-contained-html
 
 # Stan platformy: węzły, release'y Helm i pody we wszystkich namespace'ach.
 status:
