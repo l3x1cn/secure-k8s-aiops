@@ -1,5 +1,6 @@
 # Metryki (T16) na działającym klastrze: cele aplikacji, metryki Hubble i reguły nagrywające service:*
 # (docs/architektura.md, sekcja „Kontrakt metryk i logów”; reguły w deploy/observability/recording-rules.yaml).
+# Od T27 także stan każdego aktywnego celu scrape'u (GET /api/v1/targets).
 # Zapytania idą do Prometheusa przez proxy API serwera (kubectl get --raw), bez port-forwardu.
 # Ruch HTTP dla reguł http_* daje `fault-runner spike` (frontend → orders) na czas testu reguł.
 # Uruchomienie: uv run --locked pytest tests/observability/test_metrics.py
@@ -13,6 +14,7 @@ import subprocess
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 
@@ -36,6 +38,20 @@ RECORDING_RULES = [
     "service:restarts:increase5m",
     "service:policy_drops:rate1m",
 ]
+# Zadania wymagane przez kontrakt i dashboardy: aplikacje i detektor (job = nazwa Service),
+# odrzucenia Hubble, kube-state-metrics i serwer API (panele 403). Pozostałe cele (np.
+# kubelet) obejmuje warunek, że każdy aktywny cel ma stan up.
+REQUIRED_JOBS = {
+    "frontend",
+    "orders",
+    "anomaly-detector",
+    "hubble-metrics",
+    "kube-state-metrics",
+    "apiserver",
+}
+# Cel ma stan unknown do pierwszego scrape'u (co 15 s), a po make up Prometheus
+# przeładowuje konfigurację z nowymi ServiceMonitorami.
+TARGETS_WAIT_SECONDS = 120
 # Ruch trwa dłużej niż czekanie na reguły: scrape 15 s + okno 1 min + krok reguł 30 s. Zakończenie kubectl exec
 # nie zatrzymuje procesu w podzie, więc spike kończy się sam po TRAFFIC_SECONDS.
 TRAFFIC_SECONDS = 240
@@ -68,6 +84,14 @@ def values_by_service(expr: str) -> dict[str, float]:
         series["metric"].get("service", ""): float(series["value"][1])
         for series in query(expr)
     }
+
+
+def active_targets() -> list[dict[str, Any]]:
+    """Aktywne cele scrape'u: etykiety (labels), stan (health) i ostatni błąd (lastError)."""
+    path = f"{PROMETHEUS_PROXY}/api/v1/targets?state=active"
+    body = json.loads(kubectl("get", "--raw", path).stdout)
+    assert body["status"] == "success", body
+    return body["data"]["activeTargets"]
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -153,6 +177,26 @@ def traffic() -> Iterator[subprocess.Popen]:
 # Po make up Prometheus potrzebuje chwili na przeładowanie konfiguracji z nowymi ServiceMonitorami.
 def test_app_targets_are_up():
     wait_for_services('up{namespace="shop"}', lambda value: value == 1.0)
+
+
+def test_every_scrape_target_is_up() -> None:
+    deadline = time.monotonic() + TARGETS_WAIT_SECONDS
+    while True:
+        targets = active_targets()
+        missing = REQUIRED_JOBS - {target["labels"].get("job") for target in targets}
+        down = [
+            f"{target['labels'].get('job')} {target['labels'].get('instance')}: "
+            f"{target['health']} {target['lastError']}"
+            for target in targets
+            if target["health"] != "up"
+        ]
+        if not (missing or down) or time.monotonic() >= deadline:
+            break
+        time.sleep(5)
+
+    assert not (missing or down), "\n".join(
+        [f"brakujące zadania: {sorted(missing)}", *down]
+    )
 
 
 def test_hubble_metrics_are_scraped():

@@ -4,6 +4,8 @@
 # w deploy/observability/values/). Zapytania idą do Lokiego przez proxy API serwera
 # (kubectl get --raw), bez port-forwardu; Grafanę test pyta pod http://localhost:3000
 # (NodePort 30300) kontem z Secretu grafana-admin.
+# Logi JSON frontend i orders z ruchu Locusta oraz detektora od startu jego kontenera
+# (T27) mają pola kontraktu.
 # Awarie wywołuje fault-runner: errors (logi ERROR w orders) i dwa razy crash (zdarzenie
 # BackOff). Crash restartuje orders jak S5, więc alert PodRestarts wysyła e-mail.
 # Uruchomienie: uv run --locked pytest tests/observability/test_logs.py
@@ -17,6 +19,7 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
+from datetime import datetime
 
 import pytest
 
@@ -38,6 +41,17 @@ WAIT_SECONDS = 120
 # Kolejne crashe w ciągu 10 min podwajają back-off kubeleta (10 s, 20 s, 40 s …),
 # więc orders wraca później przy powtórzonym przebiegu testu.
 RESTART_WAIT_SECONDS = 180
+# Pola kontraktu logów (docs/architektura.md, „Kontrakt metryk i logów”).
+LOG_FIELDS = {"ts", "level", "service", "route", "status", "duration_ms", "msg"}
+# Ruch Locusta daje linie żądań frontend i orders co kilka sekund.
+SERVICE_LOGS_SECONDS = 300
+# Detektor pisze linie przy starcie, treningu i anomalii, więc test bierze je od startu
+# kontenera; Loki trzyma logi 72 h (retencja w deploy/observability/values/loki.yaml).
+DETECTOR_LOGS = (
+    '{namespace="aiops", container="anomaly-detector"}'
+    ' | json | service="anomaly-detector"'
+)
+LOKI_RETENTION_SECONDS = 72 * 60 * 60
 
 
 def kubectl(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -91,6 +105,12 @@ def wait_for_entries(query: str, start_ns: int) -> list[tuple[dict, str]]:
     pytest.fail(f"{query}: brak wpisów w Lokim po {WAIT_SECONDS} s")
 
 
+def assert_log_fields(query: str, start_ns: int) -> None:
+    for _, line in wait_for_entries(query, start_ns):
+        entry = json.loads(line)
+        assert LOG_FIELDS <= entry.keys(), entry
+
+
 def orders_status() -> tuple[int, bool]:
     """Liczba restartów i gotowość kontenera orders (jedyny pod Deploymentu)."""
     pods = json.loads(
@@ -124,6 +144,32 @@ def wait_for_orders(restarts: int) -> None:
         f"orders: (restarty, gotowy) = {current}, oczekiwane ({restarts}, True) "
         f"po {RESTART_WAIT_SECONDS} s"
     )
+
+
+def container_started_ns(namespace: str, name: str) -> int:
+    """Start kontenera `name` w jedynym działającym podzie Deploymentu (ns od epoki)."""
+    pods = json.loads(
+        kubectl(
+            "get",
+            "pods",
+            "-n",
+            namespace,
+            "-l",
+            f"app.kubernetes.io/name={name}",
+            "--field-selector=status.phase=Running",
+            "-o",
+            "json",
+        ).stdout
+    )["items"]
+    running = [pod for pod in pods if "deletionTimestamp" not in pod["metadata"]]
+    assert len(running) == 1, [pod["metadata"]["name"] for pod in running]
+    status = next(
+        item
+        for item in running[0]["status"].get("containerStatuses", [])
+        if item["name"] == name
+    )
+    started = datetime.fromisoformat(status["state"]["running"]["startedAt"])
+    return int(started.timestamp()) * 1_000_000_000
 
 
 def grafana_get(path: str) -> dict:
@@ -170,6 +216,16 @@ def cluster() -> None:
         "deployment/fault-runner",
         "--timeout=30s",
     )
+    # Źródła logów żądań frontend i orders oraz logów detektora.
+    for namespace, name in (("loadgen", "locust"), ("aiops", "anomaly-detector")):
+        kubectl(
+            "wait",
+            "-n",
+            namespace,
+            "--for=condition=Available",
+            f"deployment/{name}",
+            "--timeout=30s",
+        )
 
 
 def test_grafana_has_loki_datasource():
@@ -178,6 +234,21 @@ def test_grafana_has_loki_datasource():
     # Grafana sprawdza połączenie zapytaniem do Lokiego.
     health = grafana_get("/api/datasources/uid/loki/health")
     assert health["status"] == "OK", health
+
+
+@pytest.mark.parametrize("service", ["frontend", "orders"])
+def test_service_logs_reach_loki(service: str) -> None:
+    start_ns = time.time_ns() - SERVICE_LOGS_SECONDS * 1_000_000_000
+    query = f'{{namespace="shop", container="{service}"}} | json | service="{service}"'
+    assert_log_fields(query, start_ns)
+
+
+def test_detector_logs_reach_loki() -> None:
+    started_ns = container_started_ns("aiops", "anomaly-detector")
+    # Godzina zapasu przed granicą retencji: linia startu mogła już wypaść z Lokiego.
+    if time.time_ns() - started_ns > (LOKI_RETENTION_SECONDS - 3600) * 1_000_000_000:
+        pytest.skip("kontener anomaly-detector działa dłużej niż retencja Lokiego")
+    assert_log_fields(DETECTOR_LOGS, started_ns - 1_000_000_000)
 
 
 def test_orders_errors_fault_gives_error_logs():
