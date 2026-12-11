@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
       # Trivy z mise.toml (suma z mise.lock). Bez cache akcji: workflow publikuje obrazy, a binarka nie może
       # pochodzić z cache, który zapisał inny przebieg.
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: ${{ env.CI_MISE_VERSION }}
           install_args: trivy
@@ -135,7 +135,7 @@ jobs:
         with:
           persist-credentials: false
       # Jak w jobie build: Trivy z mise.toml, bez cache akcji.
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: ${{ env.CI_MISE_VERSION }}
           install_args: trivy
@@ -219,7 +219,7 @@ jobs:
           pattern: trivy-image-${{ matrix.image }}
           path: reports/trivy
       - if: ${{ hashFiles('reports/trivy/*.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: reports/trivy/image-${{ matrix.image }}.sarif
           category: trivy-image-${{ matrix.image }}
