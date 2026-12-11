@@ -51,6 +51,12 @@ alertmanager:
         - receiver: "null"
           matchers:
             - alertname =~ "Watchdog|InfoInhibitor"
+        # Alerty krytyczne (T25: IncidentConfirmed, też krytyczne alerty chartu) bez czekania na grupę
+        # i z tematem [KRYTYCZNY] …; poza tym ten sam adresat i grupowanie co trasa główna.
+        - receiver: mailpit-krytyczny
+          matchers:
+            - severity = "critical"
+          group_wait: 0s
     receivers:
       - name: "null"
       - name: mailpit
@@ -59,6 +65,15 @@ alertmanager:
             from: alertmanager@platforma.local
             smarthost: mailpit.monitoring.svc:1025
             require_tls: false
+      - name: mailpit-krytyczny
+        email_configs:
+          - to: zespol@platforma.local
+            from: alertmanager@platforma.local
+            smarthost: mailpit.monitoring.svc:1025
+            require_tls: false
+            # Domyślny temat Alertmanagera (szablon email.default.subject) z prefiksem.
+            headers:
+              Subject: '[KRYTYCZNY] {{ template "email.default.subject" . }}'
   alertmanagerSpec:
     resources:
       requests:

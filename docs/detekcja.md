@@ -162,6 +162,35 @@ Rozbicie opóźnień (`breakdown_seconds`), w sekundach od startu S1:
 
 Między końcem jednego S1 a początkiem kolejnego należy odczekać co najmniej 30 min, aby poprzednia anomalia wypadła z historii z-score, i sprawdzić, czy dla `orders` nie ma aktywnego alertu.
 
+## Hybrydowość detekcji
+
+Reguły progowe (T19) i detektor ML (T24) działają równolegle na tych samych cechach. Każdy z nich osobno daje ostrzeżenie (`severity=warning`). Gdy dla tej samej usługi oba widzą problem naraz, Prometheus wysyła alert krytyczny `IncidentConfirmed` (`detector=hybrid`, `severity=critical`, PrometheusRule `hybrid-incident`, T25):
+
+- **strona ML:** flaga `aiops_anomaly == 1` z oceny sprzed mniej niż 60 s, ta sama klauzula świeżości co w `AnomalyDetected`, ale bez `for: 1m`;
+- **strona reguł:** co najmniej jeden alert `detector="rules"` w stanie `firing` (seria `ALERTS`) z tym samym `service`. Alert pending się nie liczy, bo `for` reguły jest jej filtrem szumu. Alerty stanu detektora (`component=anomaly-detector`) nie mają etykiety `detector`, więc nie potwierdzają incydentu;
+- **bez `for`:** obie strony mają już własne opóźnienie (`for` alertu regułowego, krok detektora), a nakładanie się flagi ML i alertu regułowego bywa krótkie (patrz S3 niżej). Alert trwa, dopóki obie strony są aktywne;
+- **e-mail:** trasa Alertmanagera dla `severity="critical"` z `group_wait: 0s` i tematem z prefiksem `[KRYTYCZNY]`. Ostrzeżenia nie są wyciszane, więc przy S3 przychodzą trzy osobne e-maile: `HighErrorRate`, `AnomalyDetected` i `[KRYTYCZNY] … IncidentConfirmed`.
+
+Dlaczego tak: reguła wyłapuje znane objawy z jasnym progiem, a model to, czego progi nie opisują (S6, wzorce wielu cech). Zgoda obu dla tej samej usługi daje mniej fałszywych alarmów niż każdy detektor osobno i jest sygnałem, który warto eskalować. Koszt: incydent bez progu w regułach (S6) nigdy nie będzie krytyczny, a scenariusz, w którym reguła nie wystrzeli (S1 w `t21-pelny`), też nie.
+
+Warunek sprawdzają testy jednostkowe `tests/rules/incident-confirmed.test.yaml` (`promtool test rules` w `make manifests`): pending bez incydentu, firing z incydentem, koniec flagi kończy incydent, alert innej usługi i zatrzymany detektor nie dają incydentu, kilka alertów regułowych daje jeden incydent na usługę.
+
+### Oczekiwane alerty S1–S7
+
+Oczekiwanie z mechanizmu scenariusza (tabela w [docs/architektura.md](architektura.md#scenariusze-awarii)) i pomiarów T19, T21, T23 i T24. Kolumnę „W klastrze” wypełnia przebieg S1–S7 po wdrożeniu T25 (nie wykonano go jeszcze, patrz niżej).
+
+| Scenariusz | rules | ml | hybrid | Uzasadnienie | W klastrze |
+|---|---|---|---|---|---|
+| S1 cpu | HighCPU (niepewny) | AnomalyDetected | tylko gdy HighCPU wystrzeli | W `t21-pelny` HighCPU nie wyszedł z pending (spadki CPU poniżej 0,8 po 120 i 150 s); ML zmierzony w T24 (172 i 194 s). | do uzupełnienia |
+| S2 memory | HighMemory | AnomalyDetected | IncidentConfirmed | Pamięć trzyma się na 90% limitu przez 3 min, więc HighMemory (`for: 2m`) wystrzeli w trakcie awarii, gdy flaga ML powinna jeszcze trwać. | do uzupełnienia |
+| S3 errors | HighErrorRate | AnomalyDetected | IncidentConfirmed | Kryterium T25. HighErrorRate: e-mail 196 s od startu (T19), flaga ML od ok. 1,5 min (T23). Wspólne okno to końcówka awarii i ok. 1 min po niej (okno `rate` 1 min). | do uzupełnienia |
+| S4 latency | HighLatency | AnomalyDetected | IncidentConfirmed | Jak S3: p95 z okna 1 min. | do uzupełnienia |
+| S5 crash | PodRestarts | AnomalyDetected | IncidentConfirmed | PodRestarts (`for: 0m`) trwa do 5 min po ostatnim crashu, flaga ML od ok. 4 min (T23, `scored_share` 87,5%). | do uzupełnienia |
+| S6 spike | — | AnomalyDetected | — | Reguły nie mają progu na skok ruchu, więc incydent hybrydowy jest niemożliwy z definicji. | do uzupełnienia |
+| S7 scan | PolicyDeniedConnections | AnomalyDetected | IncidentConfirmed | PolicyDeniedConnections po 110–130 s (T19), flaga ML od ok. 2 min (T23); skan trwa 2 min. | do uzupełnienia |
+
+Ryzyko dla S3–S5: z-score ma 30-minutową historię, do której wchodzą też punkty awarii, więc flaga może zgasnąć wcześniej, niż alert regułowy przejdzie w `firing`. Wtedy `IncidentConfirmed` nie powstanie mimo dwóch ostrzeżeń. Przebieg w klastrze pokaże, czy wspólne okno istnieje; jeśli nie, możliwe poprawki to liczenie strony reguł od stanu pending albo przytrzymanie flagi ML (`max_over_time(aiops_anomaly[2m])`). Obie zmieniają kontrakt z `docs/architektura.md`, więc wymagają decyzji właściciela.
+
 ## Ryzyka dla innych zadań
 
 - **S1 i HighCPU (T19, T21).** W prototypie S1 trwał 2 min i reguły nie wykryły go ani razu: `HighCPU` ma `for: 2m`, więc warunek musi być spełniony w 5 kolejnych ewaluacjach co 30 s (120–150 s zależnie od fazy ewaluacji). T21 wydłużył S1 do 4 min na podstawie modelu, w którym przy pełnym obciążeniu `service:cpu_usage_ratio_of_limit` (rate z 1 min) przekracza 0,8 od ok. 48 s po starcie awarii do ok. 12 s po jej końcu, czyli przez czas awarii minus 36 s (204 s przy 4 min). Pomiar w przebiegu `t21-pelny` (2026-11-24) temu przeczy: `service:cpu_usage_ratio_of_limit{service="orders"}` co 30 s od startu S1 wynosił 0,04; 0,01; 0,40; 1,00; 0,71; 0,75; 1,00; 1,00; 1,00; 1,00; 0,45; 0,01; 0,02. Spadek do 0,71 i 0,75 po 120 i 150 s wyzerował licznik `for`, więc `HighCPU` był tylko w stanie pending (najwyżej ok. 105 s), nie wystrzelił i nie wysłał e-maila: 4 min nie zawsze wystarczają. Dłuższy S1, krótszy `for` w `HighCPU` albo przyjęcie, że reguły nie wykrywają S1, to osobna decyzja; T21 nie zmienia reguły `HighCPU`.

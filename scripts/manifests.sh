@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Walidacja manifestów (T06): `kustomize build` każdego overlayu z deploy/overlays → `kubeconform -strict`,
-# a spec każdego PrometheusRule z tego wyniku → `promtool check rules` (T19; yq wycina spec do osobnego pliku).
+# a spec każdego PrometheusRule z tego wyniku → `promtool check rules` (T19; yq wycina spec do osobnego pliku)
+# i na tych plikach testy jednostkowe alertów z tests/rules → `promtool test rules` (T25).
 # Uruchamiaj przez `make manifests` (to samo robi job manifests w CI). Sprawdza wszystkie overlaye, czyli katalogi
 # z kustomization.yaml (nowy overlay, np. cloud z T29, wchodzi automatycznie), i kończy się kodem 1, gdy któryś
 # się nie buduje, ma zasób niezgodny ze schematem, nie ma żadnego PrometheusRule albo któraś reguła nie przechodzi
@@ -56,6 +57,15 @@ check_rules() {
     echo "Brak PrometheusRule w $overlay." >&2
     return 1
   fi
+  # Testy jednostkowe alertów (T25): tests/rules/*.test.yaml obok wyciętych reguł, bo rule_files w teście
+  # to nazwy <namespace>-<nazwa>.rules.yaml względem pliku testu. Każdy overlay testuje własne reguły.
+  local test
+  for test in tests/rules/*.test.yaml; do
+    [ -f "$test" ] || continue
+    cp "$test" "$rules_dir/"
+    echo "promtool test: $(basename "$test")"
+    promtool test rules "$rules_dir/$(basename "$test")" || return 1
+  done
 }
 
 total=0
