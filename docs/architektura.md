@@ -8,7 +8,7 @@ Stan na 6.12.2026 (`main` po T23, T24 w PR). Szczegóły przepływów, portów i
 
 ```mermaid
 flowchart LR
-    team["Zespół"] -->|"PR"| ci["GitHub Actions: lint, unit, gitleaks, manifests + Trivy, images"]
+    team["Zespół"] -->|"PR"| ci["GitHub Actions: lint, unit, gitleaks, manifests + Trivy, images; e2e na kind (main)"]
     ci -->|"push z main po bramce Trivy"| ghcr[("GHCR")]
     user["Użytkownik / przeglądarka"]
     feat["eksport cech do Parquet (T20)"]
@@ -105,6 +105,7 @@ Obrazy budowane w projekcie nazywają się `ghcr.io/l3x1cn/secure-k8s-aiops/<naz
   - Końcowy etap każdego Dockerfile'a robi `apt-get upgrade` (poprawki z `trixie-security`, których obraz bazowy jeszcze nie ma) i usuwa pip: runtime go nie potrzebuje, a pakiety dołączone do pip (`pip/_vendor`) mają podatności HIGH i CRITICAL. Wersje pakietów Debiana zależą więc od dnia budowy, a digest obrazu bazowego zostaje przypięty.
   - Wyjątek wolno dodać tylko w `.trivyignore`: komentarz z uzasadnieniem nad wpisem i datą przeglądu `exp:RRRR-MM-DD`. `scripts/trivy.sh` przerywa skan, gdy wpis tego nie ma, a po tej dacie Trivy przestaje stosować wpis. Trivy w `scripts/trivy.sh` nie czyta `trivy.yaml` ani `trivy-secret.yaml` (`--config ''`, `--secret-config ''`), a komentarz `trivy:ignore` w `deploy/` przerywa bramkę.
 - Manifesty: wymagany job `manifests` w `ci.yml` uruchamia też `make trivy-config` (`trivy config deploy/`, HIGH i CRITICAL blokują; ta sama reguła `.trivyignore`). Wynik trafia do artefaktu `trivy-config`, a job `sarif` w `ci.yml` wysyła go do code scanning (kategoria `trivy-config`).
+- E2E (T28, `.github/workflows/e2e.yml`): push na `main` i `workflow_dispatch`, jeden job `e2e` na czystym runnerze `ubuntu-24.04` (4 vCPU, 16 GB), limit 90 min. Kroki: narzędzia z `mise.toml` → `make doctor` → `make up` → rozgrzewka detektora `scripts/warmup.sh` (`TRAIN_WINDOW=10m` w Deploymencie, czeka na `sum(aiops_model_ready)` = 2) → `make test` → `chaos/run.py --scenarios S1,S3,S7 --gap 4m --run-id e2e`. Artefakt `e2e-reports` to cały `reports/` (JUnit i HTML z `make test`, `reports/runs/e2e/labels.jsonl` i `run.json`), retencja 30 dni (raport testów T31). Przy błędzie `scripts/diagnostics.sh` dokłada `reports/diagnostics/`: `kubectl get pods -A`, zdarzenia i logi wszystkich podów. Workflow nie jest kontrolą PR ani rulesetu `main`.
 - Pakiety w GHCR są publiczne, więc obraz pobiera się bez logowania. Pierwsza publikacja nowego obrazu tworzy pakiet prywatny, a API GitHuba nie zmienia widoczności. Właściciel repozytorium przełącza więc pakiet ręcznie w UI (Package settings → Danger Zone → Change visibility → Public). Tej zmiany nie da się cofnąć.
 - Ryzyko szczątkowe R6 ([model zagrożeń](bezpieczenstwo.md#ryzyka-szczątkowe), T07): tag `sha-<7 znaków>` jest mutowalny i niepodpisany, a pakiet połączony z repozytorium dziedziczy jego uprawnienia. Publikację tylko z `main` wymusza więc wyłącznie workflow, nie rejestr: współpracownik z uprawnieniem zapisu albo skradziony PAT może nadpisać tag obrazem z backdoorem bez review. Atestacja provenance (BuildKit) nie jest podpisana i nikt jej nie weryfikuje przy wdrożeniu. Dlatego wdrożenie ma używać digestu, nie samego tagu; podpisaną atestację (`actions/attest-build-provenance` z weryfikacją `gh attestation verify`) rozważymy, gdy deploy z GHCR stanie się realny (T29).
 - Nowy obraz dopisuje się w sześciu miejscach: matrixy jobów `build`, `push` i `sarif` w `images.yml`, cel `images` w `Makefile`, lista `images:` (`newTag: dev`) w `deploy/overlays/local/kustomization.yaml` i tabela powyżej. Końcowy etap jego Dockerfile'a ma `apt-get upgrade` i usunięcie pip jak w `services/frontend/Dockerfile`, bo bez nich obraz nie przejdzie bramki. Ruleset się nie zmienia.
@@ -495,7 +496,7 @@ S1 trwa 4 min, bo `HighCPU` (`for: 2m`) potrzebuje 5 kolejnych ewaluacji powyże
 
 ```
 .
-├── .github/               # workflows/ci.yml: kontrole PR (T06), bramka Trivy dla deploy/ i job sarif (T15); workflows/images.yml: obrazy i GHCR (T10), bramka Trivy i job sarif (T15); dependabot.yml (T06)
+├── .github/               # workflows/ci.yml: kontrole PR (T06), bramka Trivy dla deploy/ i job sarif (T15); workflows/images.yml: obrazy i GHCR (T10), bramka Trivy i job sarif (T15); workflows/e2e.yml: e2e na kind (T28); dependabot.yml (T06)
 ├── .pre-commit-config.yaml # hook gitleaks przed commitem (T14)
 ├── .trivyignore           # wyjątki bramki Trivy: uzasadnienie i data przeglądu (T15)
 ├── mise.toml              # wersje narzędzi (T02)

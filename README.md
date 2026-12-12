@@ -196,4 +196,5 @@ W Grafanie (Explore, źródło Loki): `{namespace="aiops", container="anomaly-de
 - PR wymaga zielonego CI i jednej recenzji (od T06).
 - Przed PR: `make lint unit gitleaks manifests trivy-config` (te same kontrole co CI).
 - Obrazy: PR je buduje (wymagana kontrola `images`), a push na `main` publikuje `ghcr.io/l3x1cn/secure-k8s-aiops/<nazwa>:sha-<7 znaków SHA commita>` ([docs/architektura.md](docs/architektura.md#obrazy)).
+- E2E (T28): każdy push na `main` stawia platformę na czystym runnerze i uruchamia `make test` oraz `chaos/run.py --scenarios S1,S3,S7 --gap 4m` (workflow E2E, ok. 1 h, artefakt `e2e-reports`; ręcznie: Actions → E2E → Run workflow). Rozgrzewkę jak w CI daje lokalnie `bash scripts/warmup.sh kind-secure-k8s-aiops 10m`, a stan klastra po błędzie `bash scripts/diagnostics.sh kind-secure-k8s-aiops` ([docs/architektura.md](docs/architektura.md#obrazy)).
 - Wspólne kontrakty (porty, nazwy metryk, alerty, sekrety, scenariusze) zmieniamy tylko PR-em do `docs/architektura.md`.
