@@ -13,7 +13,7 @@ kind: Kustomization
 resources:
   - ../../base
 # Tylko obrazy projektu (zewnętrzne są przypięte digestem w swoich manifestach), wszystkie z tego samego commita main
-# z zielonym przebiegiem Images. Digest indeksu: docker buildx imagetools inspect <obraz>:sha-<7 znaków> --format '{{.Manifest.Digest}}'.
+# z zielonym przebiegiem Images. Podbicie: blok „Podbicie obrazów” w README (sekcja „Wdrożenie w chmurze”) sprawdza obrazy w GHCR bez logowania.
 images:
   - name: ghcr.io/l3x1cn/secure-k8s-aiops/frontend
     newTag: sha-9141a11

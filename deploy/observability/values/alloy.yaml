@@ -114,7 +114,7 @@ alloy:
         }
       }
   # Instancje DaemonSetu tworzą klaster Alloy przez usługę alloy-cluster (port 12345).
-  # Port 12345 (klaster, UI, debug) bez TLS i uwierzytelnienia: ryzyko R1 w docs/bezpieczenstwo.md, ingress/TLS w T29.
+  # Port 12345 (klaster, UI, debug) bez TLS i uwierzytelnienia: ryzyko R1 w docs/bezpieczenstwo.md, ingress/TLS przy wdrożeniu w chmurze (T33).
   clustering:
     enabled: true
   # Bez anonimowych statystyk użycia wysyłanych do Grafana Labs (--disable-reporting).
