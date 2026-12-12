@@ -70,13 +70,15 @@ make prometheus    # Prometheus (od T16): http://localhost:9090
 make alertmanager  # Alertmanager (od T16): http://localhost:9093
 ```
 
-Testy na działającym klastrze (`make test-security` i `tests/security/mutation_check.sh` same biorą narzędzia z mise; `uv run … pytest` potrzebuje kubectl, kustomize i hubble z mise w PATH; `make test` dojdzie w T27); `tests/security/test_secrets.py` działa też bez klastra:
+Testy na działającym klastrze (`make test`, `make test-security` i `tests/security/mutation_check.sh` same biorą narzędzia z mise; `uv run … pytest` potrzebuje kubectl, kustomize i hubble z mise w PATH); `tests/security/test_secrets.py` działa też bez klastra:
 
 ```bash
+make test                                   # wszystkie testy na dedykowanym lokalnym klastrze kind (T27); odrzuca KUBE_CONTEXT bez prefiksu kind-; e2e, obserwowalność i bezpieczeństwo w jednym przebiegu, w tej kolejności; po rozgrzewce detektora, kolejny pełny przebieg najwcześniej 30 min po końcu poprzedniego (inaczej e2e pada z godziną ponowienia); wyniki w reports/junit-test.xml i reports/test.html
 make test-security                          # testy z markerem security: RBAC (T11), NetworkPolicy (T12, T26), Pod Security (T13), sekrety (T14); wyniki w reports/junit-security.xml i reports/security.html
 bash tests/security/mutation_check.sh       # test mutacyjny (T26, ok. 3–4 min): bez shop/default-deny musi paść test poda bez reguły; polityka wraca na końcu, logi w reports/mutation-check/
 uv run --locked pytest tests/security       # te same testy bez raportów: konta usług, role zespołu, przepływy, pod bez reguły, odrzucenie poda uprzywilejowanego, securityContext podów, brak wartości sekretów w deploy/, gitleaks na historii HEAD
-uv run --locked pytest tests/observability  # metryki (T16): cele aplikacji, Hubble, reguły service:* (ok. 1 min, ruch z fault-runner spike); logi i zdarzenia (T17): źródło Loki w Grafanie, ERROR orders po fault errors, BackOff po dwóch fault crash (ok. 1 min; orders restartuje się dwa razy, e-mail PodRestarts); ruch Locust (T18): okres ok. 30 min, pomijany przez pierwsze 65 min Locusta; dashboardy (T22): trzy dashboardy z tagiem secure-k8s-aiops, zapytania paneli bez błędu, dane paneli Platformy (do 3 min po make up); detektor (T24): etykieta service metryk aiops_*, gotowość po rozgrzewce (ten test pomijany przez TRAIN_WINDOW + 2 min od startu kontenera), zapytanie Lokiego o zdarzenia Warning
+uv run --locked pytest tests/observability  # metryki (T16, T27): każdy aktywny cel Prometheusa w stanie up, cele aplikacji, Hubble, reguły service:* (ok. 1 min, ruch z fault-runner spike); logi i zdarzenia (T17, T27): źródło Loki w Grafanie, logi JSON frontend, orders i detektora, ERROR orders po fault errors, BackOff po dwóch fault crash (ok. 1 min; orders restartuje się dwa razy, e-mail PodRestarts); Alertmanager (T27): trasy do Mailpit lub odbiorcy null bez integracji, temat [KRYTYCZNY] dla IncidentConfirmed orders; ruch Locust (T18): okres ok. 30 min, pomijany przez pierwsze 65 min Locusta; dashboardy (T22): trzy dashboardy z tagiem secure-k8s-aiops, zapytania paneli bez błędu, dane paneli Platformy (do 3 min po make up); detektor (T24): etykieta service metryk aiops_*, gotowość po rozgrzewce (ten test pomijany przez TRAIN_WINDOW + 2 min od startu kontenera), zapytanie Lokiego o zdarzenia Warning
+uv run --locked pytest tests/e2e            # przepływ alertu (T27): S1 → e-mail AnomalyDetected orders, potem skan intrudera jak S7 → e-maile PolicyDeniedConnections i [KRYTYCZNY] IncidentConfirmed orders; Mailpit musi odebrać każdy w ciągu 5 min od pierwszego polecenia; test nie uruchamia S1 ani skanu, jeśli model orders nie jest gotowy lub odpowiedni alert orders był niedawno aktywny
 ```
 
 ## Usługi
@@ -128,7 +130,7 @@ Przerwa `--gap` trwa przed każdym scenariuszem i po ostatnim. Każde okno dosta
 
 ### Alerty (Mailpit)
 
-Alertmanager wysyła każdy alert e-mailem do Mailpit: http://localhost:8025 (UI, NodePort 30825). Alerty regułowe są w `deploy/observability/alert-rules.yaml`, a `AnomalyDetected` i alerty stanu detektora w `deploy/observability/ml-alert-rules.yaml`. Routing jest w `alertmanager.config` w `deploy/observability/values/kube-prometheus-stack.yaml` (zmiana: `make observability`). Opis i progi: [docs/architektura.md](docs/architektura.md#alerty).
+Alertmanager wysyła każdy alert e-mailem do Mailpit: http://localhost:8025 (UI, NodePort 30825). Alerty regułowe są w `deploy/observability/alert-rules.yaml`, a `AnomalyDetected` i alerty stanu detektora w `deploy/observability/ml-alert-rules.yaml`. Routing jest w `alertmanager.config` w `deploy/observability/values/kube-prometheus-stack.yaml` (zmiana: `make observability`). Opis i progi: [docs/architektura.md](docs/architektura.md#alerty). Cały przepływ do e-maila (S1 → `AnomalyDetected`, skan intrudera → `PolicyDeniedConnections` i `[KRYTYCZNY] … IncidentConfirmed` z `deploy/observability/hybrid-alert-rules.yaml`) sprawdza `tests/e2e/test_alert_flow.py` w `make test`.
 
 ```bash
 # PolicyDeniedConnections: 2 min prób intruder → orders; e-mail po ok. 2 min

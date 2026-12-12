@@ -23,7 +23,7 @@ IMAGE_REPO := ghcr.io/l3x1cn/secure-k8s-aiops
 # Namespace'y z Deploymentami aplikacji (etykieta app.kubernetes.io/part-of=secure-k8s-aiops), na które czeka deploy.
 APP_NAMESPACES := shop loadgen aiops intruder monitoring
 
-.PHONY: doctor lint unit gitleaks manifests trivy-config up down cluster namespaces secrets observability images deploy test-security status urls grafana-password hubble-ui hubble-relay prometheus alertmanager
+.PHONY: doctor lint unit gitleaks manifests trivy-config up down cluster namespaces secrets observability images deploy test-security test status urls grafana-password hubble-ui hubble-relay prometheus alertmanager
 
 # Sprawdza narzędzia z mise.toml, dostęp do Dockera bez sudo, pamięć Dockera, Docker Buildx, openssl i limity inotify.
 doctor:
@@ -153,6 +153,20 @@ test-security:
 	@mkdir -p reports && rm -f reports/junit-security.xml reports/security.html
 	KUBE_CONTEXT='$(KUBE_CONTEXT)' uv run --locked pytest -m security tests \
 		--junitxml=reports/junit-security.xml --html=reports/security.html --self-contained-html
+
+# Wszystkie testy na klastrze z make up (T27) w jednym przebiegu pytest i w tej kolejności: przepływ alertu
+# (tests/e2e), obserwowalność (tests/observability) i bezpieczeństwo (tests/security). E2e idzie pierwsze, bo wymaga
+# alertów orders bez niedawnej aktywności, a testy logów i bezpieczeństwa same wywołują PodRestarts, anomalie
+# i PolicyDeniedConnections. Start po rozgrzewce detektora (aiops_model_ready = 1 dla obu usług), kolejny przebieg
+# najwcześniej 30 min po końcu poprzedniego; inaczej testy e2e padają z godziną, po której można ponowić.
+# Uruchamiaj na dedykowanym lokalnym klastrze kind; cel odrzuca KUBE_CONTEXT bez prefiksu kind-.
+# Wyniki: reports/junit-test.xml (z opóźnieniami e-maili we właściwościach email_delay_seconds:<alert>)
+# i reports/test.html; stare wyniki znikają przed przebiegiem.
+test:
+	@case '$(KUBE_CONTEXT)' in kind-*) ;; *) printf '%s\n' 'make test wymaga lokalnego klastra kind (KUBE_CONTEXT z prefiksem kind-).' >&2; exit 1 ;; esac
+	@mkdir -p reports && rm -f reports/junit-test.xml reports/test.html
+	KUBE_CONTEXT='$(KUBE_CONTEXT)' uv run --locked pytest tests/e2e tests/observability tests/security \
+		--junitxml=reports/junit-test.xml --html=reports/test.html --self-contained-html
 
 # Stan platformy: węzły, release'y Helm i pody we wszystkich namespace'ach.
 status:

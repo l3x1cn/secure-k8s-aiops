@@ -44,11 +44,13 @@ testpaths = ["aiops", "chaos", "libs", "services"]
 # Usługi mają osobne katalogi tests/ z plikami o tych samych nazwach (--import-mode=importlib).
 # --strict-markers: literówka w markerze to błąd zbierania, a nie test po cichu pominięty przez `-m security`.
 addopts = ["--import-mode=importlib", "--strict-markers"]
-# Testy na klastrze: bezpieczeństwa (tests/security, T11–T14, T26; `make test-security` wybiera je `-m security`)
-# i obserwowalności (tests/observability, T16, T27; `-m observability`).
+# Testy na klastrze: bezpieczeństwa (tests/security, T11–T14, T26; `make test-security` wybiera je `-m security`),
+# obserwowalności (tests/observability, T16–T18, T22, T24, T27; `-m observability`) i przepływu alertu
+# (tests/e2e, T27; `-m e2e`). Wszystkie trzy katalogi uruchamia `make test` (T27).
 markers = [
     "security: test bezpieczeństwa na działającym klastrze (tests/security)",
     "observability: test metryk, logów i alertów na działającym klastrze (tests/observability)",
+    "e2e: przepływ alertu od zdarzenia do e-maila w Mailpit na działającym klastrze (tests/e2e)",
 ]
 
 [tool.ruff]

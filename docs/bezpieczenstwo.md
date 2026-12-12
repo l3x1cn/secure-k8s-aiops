@@ -1,6 +1,6 @@
 # Model zagrożeń i macierz kontroli
 
-Dokument opisuje, przed czym broni się platforma, jakimi kontrolami i jakim testem automatycznym każdą z nich sprawdzamy (T07). Stan na 24.11.2026 (`main` po T17 i T26; T20 w PR #67, nie zmienia macierzy). Kolumna „Stan” mówi, czy test już działa w `main`, czy dopiero dojdzie w podanym zadaniu: otwarte pozostają wiersze T27 (alert end-to-end) i T30 (ewaluacja detekcji).
+Dokument opisuje, przed czym broni się platforma, jakimi kontrolami i jakim testem automatycznym każdą z nich sprawdzamy (T07). Stan na 24.11.2026 (`main` po T17 i T26; T20 w PR #67, nie zmienia macierzy). Kolumna „Stan” mówi, czy test już działa w `main`, czy dopiero dojdzie w podanym zadaniu: otwarty pozostaje wiersz T30 (ewaluacja detekcji).
 
 Zadanie, które dodaje zasób, przepływ sieciowy, sekret, obraz albo uprawnienie, aktualizuje macierz w tym samym PR. Zaakceptowane ryzyko dopisuje się do „Ryzyk szczątkowych” z uzasadnieniem i warunkiem powrotu do tematu.
 
@@ -64,14 +64,14 @@ flowchart LR
 
 ## Wymogi bezpieczeństwa MVP
 
-Każdy z czterech wymogów z [karty projektu](karta-projektu.md#zakres-mvp) ma kontrolę i nazwany test automatyczny. Wszystkie testy z markerem `security` (`tests/security`) uruchamia `make test-security` (T26), wyniki w `reports/junit-security.xml` i `reports/security.html`.
+Każdy z czterech wymogów z [karty projektu](karta-projektu.md#zakres-mvp) ma kontrolę i nazwany test automatyczny. Wszystkie testy z markerem `security` (`tests/security`) uruchamia `make test-security` (T26), wyniki w `reports/junit-security.xml` i `reports/security.html`. Razem z testami obserwowalności i e2e uruchamia je `make test` (T27), wyniki w `reports/junit-test.xml` i `reports/test.html`.
 
 | Wymóg | Kontrola | Zadanie | Test automatyczny | Stan |
 |---|---|---|---|---|
 | W1 Ograniczenie uprawnień | konta usług bez tokenu API i bez bindingów; role zespołu tylko do odczytu, bez secrets i exec; PSA `restricted` i securityContext | T11, T13 | `tests/security/test_rbac.py::test_own_pods_have_no_service_account_token`, `::test_permission_matrix`, `::test_team_roles_are_read_only`; `tests/security/test_pod_security.py` | RBAC i test PSA działają |
 | W2 Brak publicznych sekretów | sekrety tworzone przy wdrożeniu (`make secrets`); gitleaks na całej historii w CI; gitleaks w pre-commit | T04, T06, T14 | wymagany job CI `secrets` (`make gitleaks`; zablokował PR #45); `tests/security/test_secrets.py` | działa |
 | W3 Skan obrazów | `trivy image --ignore-unfixed --severity CRITICAL,HIGH` przed publikacją; `trivy config deploy/` | T15 | `scripts/trivy.sh`: bramka w jobach `build` i `push` w `images.yml` (`push` publikuje dopiero po zielonej bramce) i w `make trivy-config` w jobie `manifests` w `ci.yml`; testowy PR z `FROM python:3.8-slim` zablokowany (PR #62, zamknięty bez scalania) | działa |
-| W4 Test niedozwolonego połączenia | default-deny w shop, loadgen i aiops z jawną listą przepływów; odrzucenie widoczne w Hubble; alert `PolicyDeniedConnections` | T12, T19, T26 | `tests/security/test_network_policies.py::test_intruder_to_orders_is_denied`, `::test_intruder_to_unlisted_pod_is_denied`, `::test_hubble_shows_policy_denied_intruder_to_orders`; `tests/security/mutation_check.sh` | testy sieci i test mutacyjny działają; alert działa (T19: e-mail w Mailpit ok. 2 min po pierwszej próbie, test automatyczny w T27) |
+| W4 Test niedozwolonego połączenia | default-deny w shop, loadgen i aiops z jawną listą przepływów; odrzucenie widoczne w Hubble; alert `PolicyDeniedConnections` | T12, T19, T26, T27 | `tests/security/test_network_policies.py::test_intruder_to_orders_is_denied`, `::test_intruder_to_unlisted_pod_is_denied`, `::test_hubble_shows_policy_denied_intruder_to_orders`; `tests/security/mutation_check.sh`; `tests/e2e/test_alert_flow.py::test_intruder_scan_sends_policy_denied_email` (Mailpit odbiera e-mail w ciągu 5 min od pierwszego polecenia skanu) | działa |
 
 ## Macierz: zagrożenie → kontrola → zadanie → test
 
@@ -80,7 +80,7 @@ Każdy z czterech wymogów z [karty projektu](karta-projektu.md#zakres-mvp) ma k
 | Z1 Ruch boczny | default-deny dla ruchu przychodzącego i wychodzącego, tylko przepływy z [tablicy](architektura.md#przepływy-sieciowe) | T12, T18, T24, T26 | `tests/security/test_network_policies.py::test_namespace_has_default_deny`, `::test_intruder_to_unlisted_pod_is_denied` (pod bez własnej reguły w shop, loadgen i aiops), `::test_intruder_to_orders_is_denied`, `::test_orders_to_frontend_is_denied`, `::test_locust_to_orders_is_denied`, `::test_anomaly_detector_to_grafana_is_denied` (egress detektora poza DNS tylko do Prometheusa i Lokiego), `::test_allowed_flow` | działa |
 | Z1 | test mutacyjny: bez `default-deny` w shop pada test odmowy połączenia do poda bez własnej reguły (frontend i orders mają własne polityki ingress, a `allow-dns` izoluje egress każdego poda w shop, więc ich testy odmowy przechodzą) | T26 | `tests/security/mutation_check.sh`: padają dokładnie `::test_intruder_to_unlisted_pod_is_denied[shop]` i `::test_namespace_has_default_deny[shop]`, a po przywróceniu polityki wszystkie testy sieci przechodzą | działa |
 | Z1 | orders wymaga `Authorization: Bearer`, porównanie w stałym czasie (`hmac.compare_digest`) | T05 | `services/orders/tests/test_app.py::test_orders_reject_requests_without_valid_token` | działa |
-| Z1 | wykrycie: alert `PolicyDeniedConnections`, cecha ML `service:policy_drops:rate1m` | T19, T24 | `tests/e2e/test_alert_flow.py` (ruch intruder → e-mail w Mailpit) | T27 |
+| Z1 | wykrycie: alert `PolicyDeniedConnections`, cecha ML `service:policy_drops:rate1m` | T19, T24, T27 | `tests/e2e/test_alert_flow.py::test_intruder_scan_sends_policy_denied_email` (skan intrudera jak S7 → Mailpit odbiera e-mail w ciągu 5 min), `::test_intruder_scan_sends_incident_confirmed_email` (ten sam skan → flaga ML orders razem z alertem regułowym) | działa |
 | Z2 Eksfiltracja | default-deny egress: pody w shop, loadgen i aiops nie łączą się z internetem | T12 | `tests/security/test_network_policies.py::test_egress_to_internet_is_denied` (pomijany bez wyjścia klastra do internetu) | działa |
 | Z2 | wychodzący ruch poda jako cecha ML (`service:network_tx_bytes:rate1m`) | T16, T23 | ewaluacja detekcji | T30 |
 | Z3 Eskalacja uprawnień | każdy własny workload na własnym ServiceAccount z `automountServiceAccountToken: false` i bez Role ani bindingów | T11 | `tests/security/test_rbac.py::test_service_account_does_not_automount_token`, `::test_own_pods_have_no_service_account_token`, `::test_service_accounts_have_no_rbac_bindings`, `::test_own_deployments_use_their_service_account` | działa |
@@ -102,7 +102,7 @@ Każdy z czterech wymogów z [karty projektu](karta-projektu.md#zakres-mvp) ma k
 | Z6 | do orders łączy się z loadgen tylko pod z `role: fault-runner` | T12 | `tests/security/test_network_policies.py::test_allowed_flow` (fault-runner → orders), `::test_intruder_to_orders_is_denied` | działa |
 | Z7 Zakłócenie detekcji | etykiety `method` i `route` z zamkniętego zbioru (`OTHER`, `unmatched`) | T05 | `libs/observability/tests/test_observability.py::test_unknown_methods_share_one_label`, `::test_unknown_paths_share_one_label` | działa |
 | Z7 | magazyn orders ograniczony `MAX_ORDERS`, najstarsze zamówienia wypadają | T05 | `services/orders/tests/test_app.py::test_store_evicts_oldest_orders_over_limit` | działa |
-| Z7 | alert krytyczny `IncidentConfirmed` tylko przy zgodzie reguł i ML | T25 | `tests/e2e/test_alert_flow.py` | T27 |
+| Z7 | alert krytyczny `IncidentConfirmed` tylko przy zgodzie reguł i ML | T25, T27 | `tests/rules/incident-confirmed.test.yaml` (`promtool test rules` w `make manifests`: alert `pending`, alert innej usługi ani nieświeża flaga ML nie dają incydentu); `tests/e2e/test_alert_flow.py::test_intruder_scan_sends_incident_confirmed_email` (skan intrudera po powrocie orders do stanu bazowego → Mailpit odbiera e-mail `[KRYTYCZNY]` w ciągu 5 min, w treści `PolicyDeniedConnections`) | działa |
 
 ## Ryzyka szczątkowe
 
