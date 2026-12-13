@@ -11,6 +11,8 @@ Review request: changes on branch `delivery/t29-overlay-cloud` in `6de4b46..HEAD
 ## Findings
 
 ### [LOW] SEC-001: Cloud LoadBalancer serves the frontend over plain HTTP; TLS is missing from the threat model and from T33's conditions
+**Status:** ✅ Fixed (2026-12-13)
+
 
 **ID:** SEC-001
 **Location:** `deploy/overlays/cloud/kustomization.yaml:40`
@@ -43,6 +45,8 @@ Add the same TLS condition to the LoadBalancer bullet in `README.md:210`.
 ---
 
 ### [LOW] SEC-002: Cloud LoadBalancer also publishes the frontend's unauthenticated `/metrics`
+**Status:** ✅ Fixed (2026-12-13)
+
 
 **ID:** SEC-002
 **Location:** `deploy/overlays/cloud/kustomization.yaml:40`
@@ -63,6 +67,8 @@ Record the condition in R8 and in `README.md:210`, as a T33 condition: serve met
 ---
 
 ### [LOW] MAINT-001: `check_cloud` reports a missing intruder or fault-runner Deployment as a token violation
+**Status:** ✅ Fixed (2026-12-13)
+
 
 **ID:** MAINT-001
 **Location:** `scripts/manifests.sh:119-128`
@@ -101,6 +107,8 @@ esac
 ---
 
 ### [LOW] PERF-001: `check_cloud` renders the cloud overlay a third time per `make manifests` run
+**Status:** ✅ Fixed (2026-12-13)
+
 
 **ID:** PERF-001
 **Location:** `scripts/manifests.sh:92`

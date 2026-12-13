@@ -38,17 +38,19 @@ case $k8s_version in
     ;;
 esac
 
-rules_dir=$(mktemp -d)
-trap 'rm -rf "$rules_dir"' EXIT
+work_dir=$(mktemp -d)
+trap 'rm -rf "$work_dir"' EXIT
+rules_dir=$work_dir/rules
+manifest_file=$work_dir/overlay.yaml
+mkdir "$rules_dir"
 
-# Reguły z PrometheusRule w wyniku kustomize build ($1: overlay): promtool czyta plik z kluczem groups,
+# Reguły z PrometheusRule w wyniku kustomize build ($1: overlay, $2: plik manifestów): promtool czyta plik z kluczem groups,
 # czyli spec obiektu. Kod 1, gdy któraś reguła jest błędna albo overlay nie ma żadnej.
 # set -e nie działa w funkcji wołanej w warunku (`elif ! check_rules`), stąd jawne `|| return 1`.
 check_rules() {
-  local overlay=$1 rule count=0
+  local overlay=$1 manifest_file=$2 rule count=0
   rm -rf "${rules_dir:?}"/*
-  kustomize build "$overlay" \
-    | yq 'select(.kind == "PrometheusRule")' --split-exp "\"$rules_dir/\" + .metadata.namespace + \"-\" + .metadata.name" \
+  yq 'select(.kind == "PrometheusRule")' --split-exp "\"$rules_dir/\" + .metadata.namespace + \"-\" + .metadata.name" <"$manifest_file" \
     || { echo "kustomize build | yq: błąd dla $overlay" >&2; return 1; }
   for rule in "$rules_dir"/*.yml; do
     [ -f "$rule" ] || continue
@@ -73,7 +75,7 @@ check_rules() {
   done
 }
 
-# Kontrakt overlayu cloud (T29; $1: overlay). Overlay wolno różnić się od deploy/base tylko dwiema zmianami:
+# Kontrakt overlayu cloud (T29; $1: kustomization.yaml, $2: plik manifestów). Dozwolone są tylko dwie zmiany:
 # - Service shop/frontend ma type: LoadBalancer;
 # - każdy obraz projektu (z $IMAGE_REPO) to <name>:<newTag>@<digest> z wpisu images: overlayu. Wpisów jest dokładnie
 #   po jednym na każdy obraz projektu z deploy/base, każdy z newTag sha-<7 znaków> i digest sha256:<64 znaki>,
@@ -85,50 +87,55 @@ check_rules() {
 # i fault-runner oraz digest każdego obrazu.
 # Wypisuje każde naruszenie i kończy się kodem 1, gdy jest choć jedno. Jak w check_rules: jawne `|| return 1`.
 check_cloud() {
-  local overlay=$1 kustomization=$1/kustomization.yaml out base rendered found pinned project normalized workload bad=0
+  local kustomization=$1 manifest_file=$2 base rendered found pinned project normalized workload bad=0
   local revert='(load(strenv(KUSTOMIZATION)).images // [] | map({"key": .name + ":" + .newTag + "@" + .digest, "value": .name}) | from_entries) as $pins
     | (.. | select(tag == "!!map" and has("image")) | .image) |= ($pins[.] // .)
     | (select(.kind == "Service" and .metadata.namespace == "shop" and .metadata.name == "frontend" and .spec.type == "LoadBalancer") | .spec) |= del(.type)'
-  out=$(kustomize build "$overlay") || return 1
   base=$(kustomize build deploy/base) || return 1
 
-  found=$(printf '%s\n' "$out" | yq -N 'select(.kind == "Service" and .metadata.namespace == "shop" and .metadata.name == "frontend") | .spec.type // "ClusterIP"') || return 1
+  found=$(yq -N 'select(.kind == "Service" and .metadata.namespace == "shop" and .metadata.name == "frontend") | .spec.type // "ClusterIP"' <"$manifest_file") || return 1
   if [ "$found" != LoadBalancer ]; then
     echo "Service shop/frontend ma typ '$found' zamiast LoadBalancer." >&2
     bad=1
   fi
-  found=$(printf '%s\n' "$out" | yq -N 'select(.kind == "Service") | select(
+  found=$(yq -N 'select(.kind == "Service") | select(
     .spec.type == "NodePort" or (.spec.ports // [] | any_c(has("nodePort"))) or
     (.spec.type == "LoadBalancer" and
       (.metadata.namespace != "shop" or .metadata.name != "frontend" or .spec.allocateLoadBalancerNodePorts == false))
-    ) | .metadata.namespace + "/" + .metadata.name') || return 1
+    ) | .metadata.namespace + "/" + .metadata.name' <"$manifest_file") || return 1
   if [ -n "$found" ]; then
     echo "Niedozwolone ustawienia Service w cloud: bez typu NodePort i jawnego nodePort, tylko shop/frontend jako LoadBalancer (z włączoną alokacją portów węzła):" >&2
     printf '%s\n' "$found" | sed 's/^/  /' >&2
     bad=1
   fi
 
-  found=$(printf '%s\n' "$out" | yq -N -o=json -I=0 '
+  # Przypisanie zbiera wartości tylko dla wybranego Deploymentu; bez niego wynik jest pusty, a nie [].
+  found=$(yq -N -o=json -I=0 '
     select(.kind == "Deployment" and .metadata.namespace == "shop" and .metadata.name == "orders")
-    | [.spec.template.spec.containers[] | select(.name == "orders") | .env[] | select(.name == "FAULTS_ENABLED") | .value]
-    | select(length > 0)') || return 1
-  if [ "$found" != '["false"]' ]; then
+    | . |= [.spec.template.spec.containers[] | select(.name == "orders") | .env[] | select(.name == "FAULTS_ENABLED") | .value]' <"$manifest_file") || return 1
+  if [ -z "$found" ]; then
+    echo 'Brak Deploymentu shop/orders w overlayu cloud.' >&2
+    bad=1
+  elif [ "$found" != '["false"]' ]; then
     echo 'Deployment shop/orders musi mieć dokładnie jeden wpis FAULTS_ENABLED o wartości "false".' >&2
     bad=1
   fi
   for workload in intruder/intruder loadgen/fault-runner; do
-    found=$(printf '%s\n' "$out" | WORKLOAD=$workload yq -N '
-      select(.kind == "Deployment" and (.metadata.namespace + "/" + .metadata.name) == strenv(WORKLOAD) and
-        (.spec.template.spec | (.automountServiceAccountToken == false and
-          ([.volumes[]?.projected.sources[]? | select(has("serviceAccountToken"))] | length == 0))))
-      | .metadata.namespace + "/" + .metadata.name') || return 1
-    if [ "$found" != "$workload" ]; then
+    found=$(WORKLOAD=$workload yq -N '
+      select(.kind == "Deployment" and (.metadata.namespace + "/" + .metadata.name) == strenv(WORKLOAD))
+      | .spec.template.spec
+      | (.automountServiceAccountToken == false and
+        ([.volumes[]?.projected.sources[]? | select(has("serviceAccountToken"))] | length == 0))' <"$manifest_file") || return 1
+    if [ -z "$found" ]; then
+      echo "Brak Deploymentu $workload w overlayu cloud." >&2
+      bad=1
+    elif [ "$found" != true ]; then
       echo "Deployment $workload musi mieć automountServiceAccountToken: false i nie może montować projektowanego tokenu API." >&2
       bad=1
     fi
   done
 
-  rendered=$(printf '%s\n' "$out" | yq -N '.. | select(tag == "!!map" and has("image")) | .image' | sort -u) || return 1
+  rendered=$(yq -N '.. | select(tag == "!!map" and has("image")) | .image' <"$manifest_file" | sort -u) || return 1
   found=$(printf '%s\n' "$rendered" | grep -v '@sha256:[0-9a-f]\{64\}$' || true)
   if [ -n "$found" ]; then
     echo "Obrazy bez digestu (obraz projektu potrzebuje wpisu images: w $kustomization, zewnętrzny digestu w swoim manifeście):" >&2
@@ -155,7 +162,7 @@ check_cloud() {
     bad=1
   fi
 
-  normalized=$(printf '%s\n' "$out" | KUSTOMIZATION=$kustomization yq "$revert") || return 1
+  normalized=$(KUSTOMIZATION=$kustomization yq "$revert" <"$manifest_file") || return 1
   base=$(printf '%s\n' "$base" | yq '.') || return 1
   if [ "$normalized" != "$base" ]; then
     echo "Overlay cloud różni się od deploy/base nie tylko typem shop/frontend i przypięciem obrazów projektu (diff base → cloud):" >&2
@@ -174,18 +181,19 @@ for kustomization in deploy/overlays/*/kustomization.yaml; do
   overlay=${kustomization%/kustomization.yaml}
   total=$((total + 1))
   echo "== $overlay (Kubernetes $k8s_version)"
+  # tee zachowuje ten sam render do sprawdzenia reguł i kontraktu cloud.
   # pipefail: nieudany kustomize build daje pusty strumień, który kubeconform uznałby za poprawny.
-  if ! kustomize build "$overlay" | kubeconform -strict -summary \
+  if ! kustomize build "$overlay" | tee "$manifest_file" | kubeconform -strict -summary \
     -kubernetes-version "$k8s_version" \
     -schema-location "$k8s_location" \
     -schema-location "$crds_location" \
     -; then
     echo "BŁĄD: $overlay" >&2
     failed=$((failed + 1))
-  elif ! check_rules "$overlay"; then
+  elif ! check_rules "$overlay" "$manifest_file"; then
     echo "BŁĄD (reguły Prometheusa): $overlay" >&2
     failed=$((failed + 1))
-  elif [ "$overlay" = deploy/overlays/cloud ] && ! check_cloud "$overlay"; then
+  elif [ "$overlay" = deploy/overlays/cloud ] && ! check_cloud "$kustomization" "$manifest_file"; then
     echo "BŁĄD (kontrakt overlayu cloud): $overlay" >&2
     failed=$((failed + 1))
   fi
