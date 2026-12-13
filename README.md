@@ -190,6 +190,86 @@ kubectl -n aiops logs deploy/anomaly-detector
 
 W Grafanie (Explore, źródło Loki): `{namespace="aiops", container="anomaly-detector"} | json | target="orders"`.
 
+## Wdrożenie w chmurze
+
+Overlay `deploy/overlays/cloud` (T29) to te same manifesty co overlay `local`, gotowe dla zarządzanego Kubernetes. `make manifests` (wymagany job `manifests` w CI) waliduje go tak samo jak `local`: `kubeconform -strict` ze schematami Kubernetes 1.36, `promtool` dla reguł i testów alertów. Do tego kontrakt overlayu (`check_cloud` w `scripts/manifests.sh`): poza typem `LoadBalancer` usługi `shop/frontend` i obrazami projektu przypiętymi w `images:` wynik `kustomize build` musi być identyczny z bieżącym `deploy/base`. Tak sprawdzana jest m.in. zgodność PSA, RBAC i NetworkPolicy z bazą. Niezależnie od bazy kontrakt sprawdza typy usług i brak jawnych `nodePort`, przypięcie wszystkich obrazów digestem, `FAULTS_ENABLED=false` oraz to, że pody intruder i fault-runner nie montują tokenu API (ani automatycznie, ani przez wolumen projektowany). Brak overlayu `cloud` jest błędem. Nic go jeszcze nie wdraża: klaster w chmurze, stos obserwowalności i jednorazowe wdrożenie to rozszerzenie T33.
+
+| | `local` (kind) | `cloud` (zarządzany Kubernetes) |
+|---|---|---|
+| Obrazy projektu | `:dev` z `make images`, załadowane do węzłów kind, `imagePullPolicy: IfNotPresent` | z GHCR, `sha-<7 znaków>@sha256:<digest>` z jednego przebiegu workflow Images na `main`; pakiety są publiczne, więc bez `imagePullSecrets` |
+| frontend | NodePort 30080: http://localhost:8080 (`extraPortMappings` tylko na `127.0.0.1`) | jedyny Service `LoadBalancer`, port 8080. W wyrenderowanych manifestach nie ma usług typu `NodePort` ani jawnego `spec.ports[].nodePort`, ale API przydzieli port węzła dla LoadBalancera po wdrożeniu. Adres nadaje kontroler dostawcy (kolumna `EXTERNAL-IP` w `kubectl -n shop get service frontend`) |
+| Mailpit UI | NodePort 30825: http://localhost:8025 | `ClusterIP`: `kubectl -n monitoring port-forward service/mailpit-ui 8025:8025` |
+| Awarie `/faults/*` | włączone (`FAULTS_ENABLED=true`), scenariusze S1–S7 | wyłączone (`FAULTS_ENABLED=false` z `deploy/base`, odpowiedź 404): S1–S5 nie działają; pody fault-runner i intruder zostają dla S6 i S7, ale `chaos/run.py` wymaga Grafany pod `127.0.0.1:3000`, więc przebieg scenariuszy w chmurze należy do T33 |
+| Workloady, namespace'y z PSA, RBAC, NetworkPolicy | z `deploy/base` | z `deploy/base` bez zmian, także intruder i fault-runner |
+| CNI | Cilium z Hubble (`make cluster`) | dowolny CNI, który egzekwuje NetworkPolicy `networking.k8s.io/v1` dla ruchu przychodzącego i wychodzącego |
+| Klaster, CRD, charty Helm, sekrety | `make up` | poza overlayem (T33) |
+
+Wymagania wobec klastra:
+
+- CNI egzekwujący NetworkPolicy, np. Cilium (jak w kind) albo Calico. Bez niego serwer API przyjmuje polityki z `deploy/base/networkpolicies`, ale same polityki nie blokują ruchu do orders ani do internetu. Testy odmowy z `tests/security/test_network_policies.py` nie przejdą.
+- Kontroler LoadBalancera (zwykle cloud controller manager dostawcy): bez niego `EXTERNAL-IP` frontendu zostaje `<pending>`. W T33 wybieramy adres publiczny albo wewnętrzny (adnotacje dostawcy) i zapewniamy terminację TLS przed frontendem (certyfikat na LoadBalancerze albo Gateway API z cert-manager). Sprawdzamy, czy frontend jest dostępny dla klientów tylko przez HTTPS i czy ruch bezpośrednio na port węzła nie omija ograniczeń LoadBalancera. Metryki wystawiamy na osobnym porcie kontenera, którego Service `LoadBalancer` nie udostępnia (Service `ClusterIP` dla `ServiceMonitor`), albo kierujemy ruch z LoadBalancera przez Gateway lub Ingress, który przekazuje tylko ścieżki aplikacji. Przy odbiorze T33 sprawdzamy, czy `/metrics` frontendu jest niedostępne przez LoadBalancer i czy Prometheus nadal pobiera metryki z podów wewnątrz klastra.
+- DNS klastra w podach z etykietą `k8s-app: kube-dns` w kube-system: tylko do nich polityka `allow-dns` przepuszcza zapytania z shop, loadgen i aiops.
+- CRD prometheus-operator (ServiceMonitor, PrometheusRule) przed `kubectl apply` overlayu; w kind instaluje je `make cluster`.
+- Sekrety `orders-api-token`, `fault-token` i `grafana-admin` przed startem podów: `bash scripts/secrets.sh <kontekst kubectl>` po utworzeniu namespace'ów, jak `make secrets`.
+- Węzły linux/amd64: obrazy projektu mają tylko tę platformę.
+- Wartości chartów z `deploy/observability/values/` zakładają kind (m.in. Grafana na NodePort 30300, StorageClass `standard`); ich wersja dla chmury należy do T33.
+
+Telemetria odrzuceń wymaga Cilium z metrykami Hubble. Bez Hubble CNI nadal może egzekwować polityki, ale alert `PolicyDeniedConnections` nie widzi odrzuceń, cecha ML `service:policy_drops:rate1m` ma zastępcze 0, a panele odrzuceń w dashboardzie Bezpieczeństwo nie mają danych. Panele odpowiedzi 403 serwera API nie potrzebują Hubble.
+
+Odbiór T33 ma dodatkowe wymagania: obecny test telemetrii z `tests/security/test_network_policies.py` zgłasza błąd, gdy nie może połączyć się z `svc/hubble-relay` w `kube-system`. Trzeba użyć Cilium z Hubble Relay albo jawnie dostosować test telemetrii do wybranego CNI, zachowując testy odmowy połączeń. Test mutacyjny `tests/security/mutation_check.sh` usuwa politykę `shop/default-deny` w klastrze wskazanym przez `KUBE_CONTEXT`: uruchamiaj go tylko na jednorazowym klastrze kind, nie do odbioru chmury. W T33 uruchom testy bezpieczeństwa osobno, bez usuwania polityki; ewentualna mutacja wymaga osobnej zgody i izolowanego klastra.
+
+Podbicie obrazów: uruchom poniższy blok z korzenia repozytorium z `curl` i `yq` (wersja z mise) w `PATH`. Blok wybiera commit z najnowszego zielonego przebiegu Images po pushu na `main`, pobiera listę obrazów z `images:` i sprawdza w GHCR bez logowania tag, digest indeksu, manifest linux/amd64 oraz dostępność konfiguracji i warstw. Wypisuje zestaw do podbicia dopiero, gdy wszystkie obrazy przejdą sprawdzenie. Wpisz podany tag jako `newTag`, a digest każdego obrazu jako `digest` w `deploy/overlays/cloud/kustomization.yaml`, potem uruchom `make manifests`. Sprawdza ono przypięcia i wspólny tag, ale nie odpytuje GHCR.
+
+```bash
+(
+  set -euo pipefail
+  die() { printf '%s\n' "$*" >&2; exit 1; }
+
+  sha=$(curl -qfsS 'https://api.github.com/repos/l3x1cn/secure-k8s-aiops/actions/workflows/images.yml/runs?branch=main&event=push&status=success&per_page=1' |
+    yq -p json '.workflow_runs[0].head_sha // ""')
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "Brak zielonego przebiegu Images po pushu na main."
+  tag=sha-${sha:0:7}
+  images=$(yq -N '.images[].name' deploy/overlays/cloud/kustomization.yaml)
+  [[ -n "$images" ]] || die "Brak obrazów w images: overlayu cloud."
+
+  index_type=application/vnd.oci.image.index.v1+json
+  manifest_type=application/vnd.oci.image.manifest.v1+json
+  sha256='^sha256:[0-9a-f]{64}$'
+  pins=()
+  while IFS= read -r image; do
+    name=${image##*/}
+    [[ "$image" == "ghcr.io/l3x1cn/secure-k8s-aiops/$name" && "$name" =~ ^[a-z0-9][a-z0-9._-]*$ ]] ||
+      die "$image: nieprawidłowa nazwa obrazu projektu."
+    repo=${image#ghcr.io/}
+    url="https://ghcr.io/v2/$repo"
+    token=$(curl -qfsS "https://ghcr.io/token?scope=repository:$repo:pull" | yq -p json '.token // ""') &&
+      [[ -n "$token" ]] || die "$image: nie udało się uzyskać anonimowego dostępu do pakietu."
+    auth=(-H "Authorization: Bearer $token")
+
+    digest=$(curl -qfsSI "${auth[@]}" -H "Accept: $index_type" "$url/manifests/$tag" |
+      awk 'tolower($1) == "docker-content-digest:" { sub(/\r$/, "", $2); print $2 }') ||
+      die "$image:$tag: nie można odczytać indeksu."
+    [[ "$digest" =~ $sha256 ]] || die "$image:$tag: brak poprawnego digestu indeksu."
+    platform=$(curl -qfsS "${auth[@]}" -H "Accept: $index_type" "$url/manifests/$digest" |
+      yq -p json '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest') ||
+      die "$image@$digest: nie można odczytać indeksu."
+    [[ "$platform" =~ $sha256 ]] || die "$image@$digest: brak jednego poprawnego digestu manifestu linux/amd64."
+
+    blobs=$(curl -qfsS "${auth[@]}" -H "Accept: $manifest_type" "$url/manifests/$platform" |
+      yq -p json 'select(.layers | tag == "!!seq") | (.config.digest, .layers[].digest)') ||
+      die "$image@$platform: nie można odczytać manifestu linux/amd64."
+    while IFS= read -r blob; do
+      [[ "$blob" =~ $sha256 ]] || die "$image@$platform: brak poprawnego digestu konfiguracji lub warstwy."
+      curl -qfsSIL -o /dev/null "${auth[@]}" "$url/blobs/$blob" ||
+        die "$image: konfiguracja lub warstwa $blob niedostępna."
+    done <<< "$blobs"
+    pins+=("$name $tag $digest")
+  done <<< "$images"
+
+  printf '%s\n' "${pins[@]}"
+)
+```
+
 ## Jak pracujemy
 
 - Każde zadanie to issue `Txx`. Gałąź `txx-krotki-opis`, PR z `Closes #N`.

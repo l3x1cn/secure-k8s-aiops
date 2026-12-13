@@ -17,7 +17,7 @@ PROMETHEUS_OPERATOR_CRDS_CHART := oci://ghcr.io/prometheus-community/charts/prom
 KUBE_PROMETHEUS_STACK_CHART := oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
 LOKI_CHART := oci://ghcr.io/grafana-community/helm-charts/loki
 ALLOY_CHART := oci://ghcr.io/grafana/helm-charts/alloy
-# Obrazy budowane w projekcie (w deploy/base bez tagu; overlay local ustawia :dev).
+# Obrazy budowane w projekcie (w deploy/base bez tagu; overlay local ustawia :dev, a overlay cloud tag sha-<7 znaków> z digestem z GHCR).
 # CI (.github/workflows/images.yml, T10) publikuje je w GHCR z tagiem sha-<7 znaków SHA commita>; IMAGE_REPO jest też w env tego workflow i jako OWN_IMAGE_REPO w tests/security/test_pod_security.py: zmieniaj razem.
 IMAGE_REPO := ghcr.io/l3x1cn/secure-k8s-aiops
 # Namespace'y z Deploymentami aplikacji (etykieta app.kubernetes.io/part-of=secure-k8s-aiops), na które czeka deploy.
@@ -48,9 +48,10 @@ gitleaks:
 	gitleaks git --no-banner --redact --verbose --log-opts="--diff-merges=first-parent HEAD" .
 
 # Manifesty (job manifests): kustomize build każdego overlayu z deploy/overlays → kubeconform -strict, a spec każdego
-# PrometheusRule → promtool check rules (scripts/manifests.sh).
+# PrometheusRule → promtool check rules; overlay cloud jest obowiązkowy i przechodzi też kontrakt z T29, który
+# rozpoznaje obrazy projektu po IMAGE_REPO (scripts/manifests.sh).
 manifests:
-	@bash scripts/manifests.sh
+	@IMAGE_REPO='$(IMAGE_REPO)' bash scripts/manifests.sh
 
 # Bramka Trivy dla manifestów (T15, drugi krok joba manifests): trivy config deploy/ przez scripts/trivy.sh; wyniki ze
 # wszystkimi poziomami w reports/trivy/config.json i config.sarif. Kod 1 przy znalezisku HIGH albo CRITICAL
@@ -128,7 +129,7 @@ observability: secrets
 
 # Obrazy :dev budowane z korzenia repozytorium (workspace uv) i ładowane do węzłów kind.
 # --provenance=false: atestacja BuildKit w magazynie obrazów containerd psuje kind load (kubernetes-sigs/kind#3795).
-# Ta sama lista obrazów jest w matrixach jobów build, push i sarif w .github/workflows/images.yml i w deploy/overlays/local/kustomization.yaml (images:, newTag: dev): zmieniaj razem.
+# Ta sama lista obrazów jest w matrixach jobów build, push i sarif w .github/workflows/images.yml, w deploy/overlays/local/kustomization.yaml (images:, newTag: dev) i w deploy/overlays/cloud/kustomization.yaml (images:, newTag i digest z GHCR): zmieniaj razem.
 images:
 	docker build --provenance=false -f services/frontend/Dockerfile -t $(IMAGE_REPO)/frontend:dev .
 	docker build --provenance=false -f services/orders/Dockerfile -t $(IMAGE_REPO)/orders:dev .

@@ -11,7 +11,7 @@
 #   kodu z repozytorium i nie należy do rulesetu.
 # Tagi i etykiety OCI (m.in. org.opencontainers.image.source i revision) nadaje docker/metadata-action.
 # context: . zamiast domyślnego kontekstu Git akcji build-push: budowa z drzewa roboczego i .dockerignore, jak lokalnie.
-# Lista obrazów jest w matrixach jobów build, push i sarif, w celu images w Makefile i w deploy/overlays/local/kustomization.yaml (images:, newTag: dev): zmieniaj razem.
+# Lista obrazów jest w matrixach jobów build, push i sarif, w celu images w Makefile, w deploy/overlays/local/kustomization.yaml (images:, newTag: dev) i w deploy/overlays/cloud/kustomization.yaml (images:, newTag i digest opublikowanego obrazu): zmieniaj razem.
 # Akcje przypięte po pełnym SHA commita z komentarzem wersji, jak w ci.yml; podbija je Dependabot.
 name: Images
 

@@ -1,0 +1,40 @@
+# Overlay cloud (T29): te same manifesty co local, gotowe dla zarządzanego Kubernetes; nic go jeszcze nie wdraża
+# (wdrożenie w chmurze to T33). Różnice wobec local:
+# - obrazy projektu z GHCR, przypięte tagiem sha-<7 znaków> i digestem z jednego przebiegu workflow Images na main;
+# - frontend jako jedyny Service LoadBalancer (port 8080); Mailpit UI zostaje ClusterIP z base. W manifeście nie ma
+#   usług typu NodePort ani pól spec.ports[].nodePort, ale API przydzieli port węzła dla LoadBalancera po wdrożeniu;
+# - FAULTS_ENABLED=false z base, więc /faults/* zwraca 404 (ryzyko R9 w docs/bezpieczenstwo.md);
+# - workloady (także intruder i fault-runner), namespace'y z PSA, RBAC i NetworkPolicy z base bez zmian,
+#   więc klaster potrzebuje CNI egzekwującego NetworkPolicy.
+# make manifests (job manifests w CI) waliduje go jak local, a funkcja check_cloud w scripts/manifests.sh pilnuje,
+# że poza typem usługi frontend i obrazami projektu nic nie różni się od deploy/base.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+# Tylko obrazy projektu (zewnętrzne są przypięte digestem w swoich manifestach), wszystkie z tego samego commita main
+# z zielonym przebiegiem Images. Podbicie: blok „Podbicie obrazów” w README (sekcja „Wdrożenie w chmurze”) sprawdza obrazy w GHCR bez logowania.
+images:
+  - name: ghcr.io/l3x1cn/secure-k8s-aiops/frontend
+    newTag: sha-9141a11
+    digest: sha256:fe852d3d89cc52943ea114d2ca90eba4bc5a0256c6162497d915f5de798cdbd2
+  - name: ghcr.io/l3x1cn/secure-k8s-aiops/orders
+    newTag: sha-9141a11
+    digest: sha256:7469302fcc1dd2f38246a67940d6fb47fbac75f61c3a6aba52a0ee30c8abcbe0
+  - name: ghcr.io/l3x1cn/secure-k8s-aiops/fault-runner
+    newTag: sha-9141a11
+    digest: sha256:7fc1931276b1e62a963ea4db842f7c327a372a1f9c9a79febecb24678dadfedf
+  - name: ghcr.io/l3x1cn/secure-k8s-aiops/anomaly-detector
+    newTag: sha-9141a11
+    digest: sha256:9ec8d06ba88e4064db4179c08e0a7217f9321bb043af241067205d0a6f4e30db
+patches:
+  # T33 wybiera adres publiczny albo wewnętrzny i sprawdza, czy ruch na port węzła nie omija ograniczeń LoadBalancera.
+  # Polityka frontend-ingress (T12) wpuszcza dowolne źródło na porcie 8080.
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: frontend
+        namespace: shop
+      spec:
+        type: LoadBalancer
