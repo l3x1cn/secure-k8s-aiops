@@ -76,6 +76,8 @@ def test_labelled_spike_is_detected_without_false_alarms(
     }
     assert (report["detected"], report["scenarios"]) == (1, 1)
     assert (report["false_alarms"], report["false_alarms_per_hour"]) == (0, 0.0)
+    assert (report["recall"], report["precision"], report["f1"]) == (1.0, 1.0, 1.0)
+    assert report["mean_delay_seconds"] == 60.0
     # Każdy oceniany krok ma wynik; flaga w każdym z 6 kroków skoku orders.
     assert report["scored_share"] == {"frontend": 1.0, "orders": 1.0}
     assert report["flagged_share"]["frontend"] == 0.0
@@ -123,6 +125,8 @@ def test_unlabelled_spike_is_false_alarm(
     assert report["detected"] == 0
     assert report["false_alarms"] == 1
     assert report["false_alarms_per_hour"] == 0.5
+    assert (report["recall"], report["precision"], report["f1"]) == (0.0, 0.0, 0.0)
+    assert report["mean_delay_seconds"] is None
     assert report["detections"][0]["alert"] is None
     assert report["detections"][0]["delay_seconds"] is None
     assert [alert["scenario"] for alert in report["alerts"]] == [None]
@@ -144,7 +148,7 @@ def test_alert_names_features_with_largest_z(
 def test_window_coverage_counts_steps_without_score(
     tmp_path: Path, synthetic: Synthetic, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # Dwa kroki bez cechy w oknie wykrycia (6 kroków okna i 10 po nim).
+    # Dwa kroki bez cechy w oknie wykrycia: 6 kroków okna, 10 po nim i end + 5 min.
     orders = synthetic.spike(synthetic.run(STEPS)[1], SPIKE)
     orders.iloc[SPIKE + 8 : SPIKE + 10, 0] = float("nan")
     data, labels = write_run(
@@ -153,7 +157,7 @@ def test_window_coverage_counts_steps_without_score(
     report = score(capsys, data, labels, "--detector", "zscore")
     assert report["scored_share"]["orders"] == pytest.approx(238 / 240)
     [detection] = report["detections"]
-    assert detection["scored_share"] == 14 / 16
+    assert detection["scored_share"] == 15 / 17
     assert detection["delay_seconds"] == 60
 
 
@@ -167,6 +171,8 @@ def test_window_coverage_counts_steps_without_score(
         # Okno poza danymi i okno, którego 5 min po końcu wychodzi poza dane.
         (STEPS - 4, "after the last data point 2026-12-01T02:29:30+00:00"),
         (STEPS - 12, "detection window ends at 2026-12-01T02:32:00+00:00"),
+        # koniec + 5 min krok za ostatnim punktem danych: okno domknięte (T30)
+        (STEPS - 16, "detection window ends at 2026-12-01T02:30:00+00:00"),
     ],
 )
 def test_label_outside_scored_range_is_rejected(
