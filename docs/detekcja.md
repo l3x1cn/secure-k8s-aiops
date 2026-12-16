@@ -16,7 +16,7 @@ Decyzja z prototypu na danych syntetycznych (T09, [`aiops/notebooks/01-prototyp.
   - ruch jak w T18: 10 ± 8 użytkowników, sinusoida o okresie 30 min;
   - poziomy bazowe z pomiarów T05/T08;
   - skutki scenariuszy na podstawie smoke testów T08.
-- Definicje jak w T30: wykrycie = początek alertu usługi docelowej w [start, end + 5 min]; fałszywy alarm = początek alertu poza wszystkimi oknami [start − 1 min, end + 5 min]; alert = flaga utrzymana przez `for` reguły. Kod notebooka i `aiops.evaluation` w T23 liczą oba przedziały jako prawostronnie otwarte. Alert dokładnie w end + 5 min nie jest wykryciem tego scenariusza i liczy się jako fałszywy alarm, jeśli nie mieści się w oknie innego scenariusza. Konwencję granic rozstrzygnie T30 (#30).
+- Definicje T30 (#30): wykrycie = początek alertu usługi docelowej w [start, end + 5 min]; fałszywy alarm = początek alertu poza wszystkimi oknami [start − 1 min, end + 5 min]; alert = flaga utrzymana przez `for` reguły; recall = wykryte scenariusze / wszystkie, precision = alerty w oknach / wszystkie alerty. Oba przedziały są domknięte (`aiops.evaluation` od T30; wyniki T23 niżej przeliczono tak samo). Kod notebooka (T09) liczy je jako prawostronnie otwarte: tam alert dokładnie w end + 5 min nie jest wykryciem i jest fałszywym alarmem, jeśli nie mieści się w oknie innego scenariusza. Liczby z sekcji „Wyniki prototypu (T09)” pochodzą z notebooka bez zmian.
 - Dwa warianty ruchu bazowego:
   - **bazowy**;
   - **trudniejszy**: dwa razy większy szum i jednorazowe piki w 2% kroków (+0,1 CPU, +150 ms p95, 3% błędów).
@@ -70,7 +70,7 @@ Prototyp (T09) wybrał p95:
 
 T23 wraca do p99,5 (`aiops.model.THRESHOLD_PERCENTILE`, decyzja z 2026-12-05) na podstawie pomiarów z klastra (sekcja „Wyniki na klastrze (T23)”):
 
-- Na ruchu bez scenariuszy p95 daje 11,93 fałszywego alarmu na godzinę przy rosnącej pamięci orders i 1,54 w ustalonym ruchu, a p99,5 odpowiednio 3,31 i 0,15. Na przebiegu `t23-s1-s7` p95 wykrywa 2 z 7 przy 1,77 fałszywego alarmu na godzinę, a p99,5 wykrywa 2 z 7 przy 0,00.
+- Na ruchu bez scenariuszy p95 daje 11,93 fałszywego alarmu na godzinę przy rosnącej pamięci orders i 1,54 w ustalonym ruchu, a p99,5 odpowiednio 3,31 i 0,15. Na przebiegu `t23-s1-s7` p95 wykrywa 2 z 7 przy 1,18 fałszywego alarmu na godzinę, a p99,5 wykrywa 2 z 7 przy 0,00.
 - Kryterium testu z issue T23 („najwyżej 1% punktów normalnych powyżej progu”) dotyczy nowych punktów, nie rozgrzewki. W ustalonym ruchu po 30 min rozgrzewki próg przekracza przy p95 7,43% punktów frontend i 12,68% punktów orders, a przy p99,5 odpowiednio 2,30% i 0,38%. p99,5 zmniejsza te odsetki, ale nie gwarantuje, że będą najwyżej 1%. Testy jednostkowe sprawdzają „≤ 1%” dla IsolationForest uczonego na 4 h danych syntetycznych (sekcja „Wyniki na klastrze (T23)”, punkt 2 przyczyn).
 - IsolationForest uczony raz nie nadąża za dryfem. T24 go nie doucza; domyślnie w klastrze działa kroczący z-score, którego 30-minutowa historia przesuwa się co krok.
 
@@ -85,7 +85,7 @@ Dla każdej cechy z = (x − średnia) / odchylenie z poprzednich 30 min, a wyni
 
 ## Wyniki na klastrze (T23)
 
-Model i próbę poprawy z `aiops.model` oceniono przez `aiops.score` według definicji z sekcji „Jak to sprawdziliśmy”, z prawostronnie otwartymi oknami w T23. O ile nie podano inaczej: `TRAIN_WINDOW` = 30 min, flaga = wynik > próg, alert `for: 1m` = flaga w 3 kolejnych krokach. Fałszywe alarmy liczymy łącznie dla obu usług.
+Model i próbę poprawy z `aiops.model` oceniono przez `aiops.score` według definicji z sekcji „Jak to sprawdziliśmy” (okna domknięte; T23 liczył je jako prawostronnie otwarte, a liczby w tej sekcji przeliczono w T30). O ile nie podano inaczej: `TRAIN_WINDOW` = 30 min, flaga = wynik > próg, alert `for: 1m` = flaga w 3 kolejnych krokach. Fałszywe alarmy liczymy łącznie dla obu usług.
 
 - **IsolationForest** (`--detector isolation-forest`): potok z sekcji „Decyzja”, próg p99,5 (model T23) albo p95 (T09, `--percentile 95`).
 - **Kroczący z-score** (`--detector zscore`, próba poprawy): definicja z sekcji „Alternatywa: kroczący z-score”, historia 30 min niezależnie od `TRAIN_WINDOW`, `STD_FLOOR` z notebooka, próg p99,5 wyników z rozgrzewki.
@@ -111,8 +111,10 @@ Przebieg `t23-s1-s7` (kryterium T23: co najmniej 5 z 7 przy najwyżej 2 fałszyw
 | Detektor | Próg | Wykryte z 7 | Fałszywe alarmy | Fałszywe alarmy / h | Kryterium |
 |---|---|---|---|---|---|
 | IsolationForest | p99,5 | 2 | 0 | 0,00 | nie |
-| IsolationForest | p95 | 2 | 3 | 1,77 | nie |
+| IsolationForest | p95 | 2 | 2 | 1,18 | nie |
 | kroczący z-score | p99,5 | 7 | 0 | 0,00 | tak |
+
+Przy domkniętych oknach alert frontend z 11:52:15 UTC (dokładnie koniec S1 + 5 min) należy do okna S1, więc IsolationForest p95 ma 2 zamiast 3 fałszywych alarmów (1,18 zamiast 1,77 na godzinę). Poza tym zmienia się tylko pokrycie okien, które mają jeden krok więcej.
 
 Opóźnienie wykrycia w minutach od początku okna („—” = brak wykrycia):
 
@@ -126,7 +128,7 @@ Opóźnienie wykrycia w minutach od początku okna („—” = brak wykrycia):
 | S6 spike | 2,0 | 2,0 | 2,0 |
 | S7 scan | — | — | 2,0 |
 
-Kroki bez wyniku w oknach wykrycia (`scored_share` okna < 100%): S5 (IsolationForest p99,5 87,50%, IsolationForest p95 87,50%, z-score p99,5 87,50%). Brak wyniku przerywa ciąg flag, więc niepełne pokrycie ogranicza interpretację niewykrycia S5.
+Kroki bez wyniku w oknach wykrycia (`scored_share` okna < 100%): S5 (IsolationForest p99,5 88,24%, IsolationForest p95 88,24%, z-score p99,5 88,24%). Brak wyniku przerywa ciąg flag, więc niepełne pokrycie ogranicza interpretację niewykrycia S5.
 
 ### Przyczyny
 
@@ -185,7 +187,7 @@ Oczekiwanie z mechanizmu scenariusza (tabela w [docs/architektura.md](architektu
 | S2 memory | HighMemory | AnomalyDetected | IncidentConfirmed | Pamięć trzyma się na 90% limitu przez 3 min, więc HighMemory (`for: 2m`) wystrzeli w trakcie awarii, gdy flaga ML powinna jeszcze trwać. | do uzupełnienia |
 | S3 errors | HighErrorRate | AnomalyDetected | IncidentConfirmed | Kryterium T25. HighErrorRate: e-mail 196 s od startu (T19), flaga ML od ok. 1,5 min (T23). Wspólne okno to końcówka awarii i ok. 1 min po niej (okno `rate` 1 min). | do uzupełnienia |
 | S4 latency | HighLatency | AnomalyDetected | IncidentConfirmed | Jak S3: p95 z okna 1 min. | do uzupełnienia |
-| S5 crash | PodRestarts | AnomalyDetected | IncidentConfirmed | PodRestarts (`for: 0m`) trwa do 5 min po ostatnim crashu, flaga ML od ok. 4 min (T23, `scored_share` 87,5%). | do uzupełnienia |
+| S5 crash | PodRestarts | AnomalyDetected | IncidentConfirmed | PodRestarts (`for: 0m`) trwa do 5 min po ostatnim crashu, flaga ML od ok. 4 min (T23, `scored_share` 88,2%). | do uzupełnienia |
 | S6 spike | — | AnomalyDetected | — | Reguły nie mają progu na skok ruchu, więc incydent hybrydowy jest niemożliwy z definicji. | do uzupełnienia |
 | S7 scan | PolicyDeniedConnections | AnomalyDetected | IncidentConfirmed | PolicyDeniedConnections po 110–130 s (T19), flaga ML od ok. 2 min (T23); skan trwa 2 min. | do uzupełnienia |
 
