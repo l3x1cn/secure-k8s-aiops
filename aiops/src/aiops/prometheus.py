@@ -1,4 +1,5 @@
-"""Klient zapytań zakresowych HTTP API Prometheusa (`GET /api/v1/query_range`).
+"""Klient HTTP API Prometheusa: zapytania zakresowe (`GET /api/v1/query_range`) i surowe
+próbki z selektora zakresu (`GET /api/v1/query`, T30).
 
 Z hosta: http://localhost:9090 (`make prometheus`); w klastrze (T24):
 http://prometheus-operated.monitoring.svc:9090.
@@ -6,7 +7,7 @@ http://prometheus-operated.monitoring.svc:9090.
 
 from dataclasses import dataclass
 from datetime import datetime
-from math import isfinite
+from math import ceil, isfinite
 from typing import Self
 
 import httpx
@@ -53,14 +54,35 @@ class PrometheusClient:
     def query_range(
         self, query: str, start: datetime, end: datetime, step_seconds: int
     ) -> list[RangeSeries]:
-        params = {
+        params: dict[str, str | float] = {
             "query": query,
             "start": start.timestamp(),
             "end": end.timestamp(),
             "step": step_seconds,
         }
+        return self._matrix("/api/v1/query_range", params)
+
+    def query_samples(
+        self, selector: str, start: datetime, end: datetime
+    ) -> list[RangeSeries]:
+        """Surowe próbki serii pasujących do `selector` z przedziału (end − N s, end].
+
+        N to sekundy od `start` do `end` zaokrąglone w górę; zapytanie to selektor
+        zakresu `selector[Ns]` w chwili `end`, więc próbki mają czasy z Prometheusa.
+        """
+        seconds = ceil((end - start).total_seconds())
+        if seconds < 1:
+            raise ValueError("end must be later than start")
+        params: dict[str, str | float] = {
+            "query": f"{selector}[{seconds}s]",
+            "time": end.timestamp(),
+        }
+        return self._matrix("/api/v1/query", params)
+
+    def _matrix(self, path: str, params: dict[str, str | float]) -> list[RangeSeries]:
+        """Wynik typu matrix: lista serii z etykietami i próbkami."""
         try:
-            response = self._client.get("/api/v1/query_range", params=params)
+            response = self._client.get(path, params=params)
         except httpx.HTTPError as exc:
             raise PrometheusError(f"prometheus unreachable: {exc!r}") from exc
         try:
