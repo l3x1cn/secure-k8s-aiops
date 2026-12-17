@@ -171,7 +171,7 @@ uv run jupyter nbconvert --to notebook --execute --inplace aiops/notebooks/02-ed
 
 Eksport wypisuje JSON z zakresem, liczbą kroków na usługę, liczbą cech i najdłuższą luką (`max_gap_seconds`, w sekundach). Bez ruchu HTTP cechy `http_*` mają 0, a brak ewaluacji pozostałych reguł to NaN. Inny adres Prometheusa: `--prometheus-url`. Testy pakietu (`aiops/tests`: nagrane odpowiedzi Prometheusa, model i ewaluacja na danych syntetycznych) uruchamia `make unit`.
 
-Model (T23) uczy się na pierwszych `TRAIN_WINDOW` danych każdej usługi (zmienna środowiska `<N>s` albo `<N>m`, domyślnie `30m`) i nie zapisuje modelu. `--detector zscore` wybiera kroczący z-score zamiast IsolationForest, a `--percentile` zmienia próg (domyślnie 99,5. percentyl wyników z rozgrzewki). Ocena przebiegu `chaos/run.py` potrzebuje eksportu od 30 min przed `start` z `reports/runs/<run-id>/run.json` do jego `end`; `aiops.score` wypisuje JSON z liczbą wykrytych scenariuszy (`detected`), fałszywymi alarmami na godzinę (`false_alarms_per_hour`), odsetkiem kroków z flagą, opóźnieniem każdego wykrycia i trzema cechami o największym |z| każdego alertu. Wyniki na klastrze: [docs/detekcja.md](docs/detekcja.md#wyniki-na-klastrze-t23).
+Model (T23) uczy się na pierwszych `TRAIN_WINDOW` danych każdej usługi (zmienna środowiska `<N>s` albo `<N>m`, domyślnie `30m`) i nie zapisuje modelu. `--detector zscore` wybiera kroczący z-score zamiast IsolationForest, a `--percentile` zmienia próg (domyślnie 99,5. percentyl wyników z rozgrzewki). Ocena przebiegu `chaos/run.py` potrzebuje eksportu od 30 min przed `start` z `reports/runs/<run-id>/run.json` do jego `end`; `aiops.score` wypisuje JSON z liczbą wykrytych scenariuszy (`detected`), fałszywymi alarmami na godzinę (`false_alarms_per_hour`), recall, precision, F1 i średnim opóźnieniem (`mean_delay_seconds`), odsetkiem kroków z flagą, opóźnieniem każdego wykrycia i trzema cechami o największym |z| każdego alertu. Wyniki na klastrze: [docs/detekcja.md](docs/detekcja.md#wyniki-na-klastrze-t23).
 
 ```bash
 make prometheus   # drugi terminal: Prometheus na localhost:9090
@@ -189,6 +189,19 @@ kubectl -n aiops logs deploy/anomaly-detector
 ```
 
 W Grafanie (Explore, źródło Loki): `{namespace="aiops", container="anomaly-detector"} | json | target="orders"`.
+
+### Ewaluacja detekcji (aiops.evaluate)
+
+Po przebiegu `chaos/run.py` (podsekcja „Scenariusze awarii”) `aiops.evaluate` (T30) ocenia na alertach z Prometheusa (`ALERTS`) cztery detektory: `rules` (alerty regułowe), `ml` (`AnomalyDetected`), `hybrid-or` (reguły lub ML) i `hybrid-and` (`IncidentConfirmed`). Dla każdego podaje wykrycie i opóźnienie każdego scenariusza, recall, precision, F1, średnie opóźnienie i fałszywe alarmy na godzinę, a przy niewykrytym scenariuszu wymienia alerty usługi docelowej, które były tylko w stanie `pending`. Raporty zapisuje w katalogu przebiegu jako `detection-report.md` i `detection-report.json`; Markdown wypisuje też na stdout. Definicje: [docs/detekcja.md](docs/detekcja.md#jak-to-sprawdziliśmy), pola raportu: [docs/architektura.md](docs/architektura.md#alerty). Wyniki dwóch przebiegów S1–S7: [docs/detekcja.md](docs/detekcja.md#ewaluacja-na-klastrze-t30).
+
+Przy wykryciu raport wymienia tylko źródła, których epizody zaczęły się wraz z alertem detektora (`detections[].alertnames` w JSON). Lista alertów detektorów (`alerts[].alertnames`) oraz informacja o alercie trwającym już na starcie okna (`detections[].active_at_start.alertnames`) podają pełny skład scalonego alertu, także źródła dołączające później.
+
+```bash
+make prometheus   # drugi terminal: Prometheus na localhost:9090
+uv run --locked python -m aiops.evaluate --run reports/runs/<run-id>   # raport Markdown; pliki w reports/runs/<run-id>/
+```
+
+Ocena potrzebuje danych Prometheusa od 5 min przed startem przebiegu do jego końca. Próbki alertu Watchdog nie mogą mieć luki dłuższej niż 2 min, także na brzegach tego zakresu. Sprawdza to dostępność danych Prometheusa, ale nie potwierdza ewaluacji grup reguł ocenianych detektorów. Prometheus trzyma dane 3 dni, więc przebieg trzeba ocenić na tym samym klastrze, zanim od chwili 5 min przed jego startem miną 3 dni. Przy luce w danych (np. po `make down && make up`) `aiops.evaluate` kończy się kodem 1.
 
 ## Wdrożenie w chmurze
 

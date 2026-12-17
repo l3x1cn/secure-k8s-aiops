@@ -1,15 +1,18 @@
-"""Ewaluacja detekcji w T23 według aiops/notebooks/01-prototyp.ipynb.
+"""Ewaluacja detekcji według definicji T30 (#30, docs/detekcja.md).
 
-- alert = flaga utrzymana przez `for` alertu AnomalyDetected (1 min przy ewaluacji co 30 s,
-  czyli w 3 kolejnych krokach); początek alertu to krok, w którym przechodzi w firing;
-- wykrycie = pierwszy początek alertu usługi docelowej w [start, end + 5 min),
+- alert = flaga utrzymana przez `for` alertu; offline (aiops.score) AnomalyDetected
+  `for: 1m` przy ewaluacji co 30 s, czyli flaga w 3 kolejnych krokach; początek alertu
+  to chwila przejścia w firing;
+- wykrycie = pierwszy początek alertu usługi docelowej w [start, end + 5 min],
   opóźnienie = początek alertu − start;
 - fałszywy alarm = początek alertu dowolnej usługi poza wszystkimi oknami
-  [start − 1 min, end + 5 min).
+  [start − 1 min, end + 5 min];
+- recall = wykryte / etykiety, precision = alerty w oknach / wszystkie alerty, F1.
 
-Przedziały w T23 są prawostronnie otwarte jak w notebooku. Konwencję T30 rozstrzygnie #30.
-Etykiety: reports/runs/<id>/labels.jsonl z chaos/run.py (docs/architektura.md,
-„Scenariusze awarii”).
+Oba przedziały są domknięte (decyzja T30); notebook 01 (T09) liczy je jako prawostronnie
+otwarte. Etykiety i przebieg: reports/runs/<id>/labels.jsonl i run.json z chaos/run.py
+(docs/architektura.md, „Scenariusze awarii”). Alerty dają aiops.score (offline, z cech)
+i aiops.evaluate (seria ALERTS z Prometheusa).
 """
 
 import json
@@ -27,6 +30,7 @@ GRACE_BEFORE = pd.Timedelta(minutes=1)
 GRACE_AFTER = pd.Timedelta(minutes=5)
 STEP = pd.Timedelta(seconds=STEP_SECONDS)
 LABEL_KEYS = ("scenario", "name", "target", "start", "end")
+RUN_KEYS = ("commit", "start", "end")
 
 
 @dataclass(frozen=True)
@@ -34,6 +38,15 @@ class Label:
     scenario: str
     name: str
     target: str
+    start: pd.Timestamp
+    end: pd.Timestamp
+
+
+@dataclass(frozen=True)
+class Run:
+    """Zakończony przebieg chaos/run.py (run.json)."""
+
+    commit: str
     start: pd.Timestamp
     end: pd.Timestamp
 
@@ -47,7 +60,7 @@ class Alert:
 @dataclass(frozen=True)
 class Detection:
     label: Label
-    # Pierwszy alert usługi docelowej w [start, end + GRACE_AFTER) albo None.
+    # Pierwszy alert usługi docelowej w [start, end + GRACE_AFTER] albo None.
     alert: Alert | None
 
     @property
@@ -71,6 +84,44 @@ class Evaluation:
     def false_alarms_per_hour(self) -> float:
         return len(self.false_alarms) / self.hours
 
+    @property
+    def recall(self) -> float | None:
+        """Wykryte / etykiety; None bez etykiet."""
+        if not self.detections:
+            return None
+        return self.detected / len(self.detections)
+
+    @property
+    def precision(self) -> float | None:
+        """Alerty w oknach / wszystkie alerty; None bez alertów."""
+        if not self.alerts:
+            return None
+        return (len(self.alerts) - len(self.false_alarms)) / len(self.alerts)
+
+    @property
+    def f1(self) -> float | None:
+        """2PR / (P + R); None bez etykiet, 0 bez alertów albo przy P + R = 0."""
+        recall = self.recall
+        if recall is None:
+            return None
+        precision = self.precision
+        if precision is None:
+            return 0.0
+        total = precision + recall
+        return 2 * precision * recall / total if total else 0.0
+
+    @property
+    def mean_delay(self) -> pd.Timedelta | None:
+        """Średnie opóźnienie wykrytych scenariuszy; None bez wykryć."""
+        total = pd.Timedelta(0)
+        detected = 0
+        for detection in self.detections:
+            if (delay := detection.delay) is not None:
+                total += delay
+                detected += 1
+
+        return total / detected if detected else None
+
 
 def load_labels(path: Path) -> list[Label]:
     """Okna scenariuszy z labels.jsonl; pusta linia jest pomijana."""
@@ -86,6 +137,15 @@ def load_labels(path: Path) -> list[Label]:
                 raise ValueError(f"{path}:{number}: {exc}") from exc
 
     return labels
+
+
+def load_run(path: Path) -> Run:
+    """run.json zakończonego przebiegu; błąd treści: ValueError `<ścieżka>: <opis>`."""
+
+    try:
+        return _run(json.loads(path.read_text(encoding="utf-8")))
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
 
 
 def _label(item: object) -> Label:
@@ -105,6 +165,24 @@ def _label(item: object) -> Label:
         raise ValueError("end is before start")
 
     return Label(str(item["scenario"]), str(item["name"]), target, start, end)
+
+
+def _run(item: object) -> Run:
+    if not isinstance(item, dict):
+        raise ValueError("expected a JSON object")
+
+    missing = [key for key in RUN_KEYS if key not in item]
+    if missing:
+        raise ValueError(f"missing {', '.join(missing)}")
+
+    if item["end"] is None:
+        raise ValueError("run has not finished (end is null)")
+
+    start, end = _aware(item["start"]), _aware(item["end"])
+    if end <= start:
+        raise ValueError("end is not after start")
+
+    return Run(str(item["commit"]), start, end)
 
 
 def _aware(value: object) -> pd.Timestamp:
@@ -135,10 +213,10 @@ def alert_starts(state: pd.Series) -> list[pd.Timestamp]:
 
 
 def matching_label(start: pd.Timestamp, labels: Sequence[Label]) -> Label | None:
-    """Pierwsza etykieta, której okno [start − 1 min, end + 5 min) zawiera `start`."""
+    """Pierwsza etykieta, której okno [start − 1 min, end + 5 min] zawiera `start`."""
 
     for label in labels:
-        if label.start - GRACE_BEFORE <= start < label.end + GRACE_AFTER:
+        if label.start - GRACE_BEFORE <= start <= label.end + GRACE_AFTER:
             return label
 
     return None
@@ -149,12 +227,16 @@ def evaluate(
     labels: Sequence[Label],
     scored_from: pd.Timestamp,
     scored_to: pd.Timestamp,
+    step: pd.Timedelta = STEP,
 ) -> Evaluation:
     """Wykrycia i fałszywe alarmy dla alertów z początkiem w [scored_from, scored_to].
 
-    `scored_to` to ostatni oceniany krok; godziny = liczba ocenianych kroków × 30 s.
+    Godziny = (scored_to − scored_from + step) / 1 h. Na siatce kroków (aiops.score)
+    `scored_to` to ostatni oceniany krok, więc godziny = liczba kroków × 30 s; alerty
+    z Prometheusa (aiops.evaluate) mają czas ciągły i step = 0.
     """
-    if scored_to < scored_from:
+    span = scored_to - scored_from + step
+    if scored_to < scored_from or span <= pd.Timedelta(0):
         raise ValueError("empty scored range")
 
     counted = sorted(
@@ -168,7 +250,7 @@ def evaluate(
             (
                 alert
                 for alert in counted
-                if alert.service == label.target and label.start <= alert.start < end
+                if alert.service == label.target and label.start <= alert.start <= end
             ),
             None,
         )
@@ -177,6 +259,6 @@ def evaluate(
     false_alarms = [
         alert for alert in counted if matching_label(alert.start, labels) is None
     ]
-    hours = (scored_to - scored_from + STEP) / pd.Timedelta(hours=1)
+    hours = span / pd.Timedelta(hours=1)
 
     return Evaluation(detections, counted, false_alarms, hours)
