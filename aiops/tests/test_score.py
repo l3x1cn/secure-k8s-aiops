@@ -161,6 +161,26 @@ def test_window_coverage_counts_steps_without_score(
     assert detection["delay_seconds"] == 60
 
 
+def test_window_ending_between_last_and_next_grid_steps_is_accepted(
+    tmp_path: Path, synthetic: Synthetic, capsys: pytest.CaptureFixture[str]
+) -> None:
+    orders = synthetic.spike(synthetic.run(STEPS)[1], SPIKE)
+    # Koniec okna wykrycia wypada 10 s po ostatnim kroku danych.
+    end = orders.index[-11] + pd.Timedelta(seconds=10)
+    scenario = {
+        "scenario": "S9",
+        "name": "spike",
+        "target": "orders",
+        "start": orders.index[SPIKE].isoformat(),
+        "end": end.isoformat(),
+    }
+    data, labels = write_run(tmp_path, synthetic, json.dumps(scenario), orders=orders)
+    report = score(capsys, data, labels, "--detector", "zscore")
+    [detection] = report["detections"]
+    assert detection["delay_seconds"] == 60
+    assert detection["scored_share"] == 1.0
+
+
 @pytest.mark.parametrize(
     ("first", "message"),
     [

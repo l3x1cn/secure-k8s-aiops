@@ -9,6 +9,8 @@ Delivered from docs/plans/2026-12-16-t30-ewaluacja-detekcji.md. No CRITICAL, HIG
 ## Findings
 
 ### [LOW] SEC-001: Label values from `ALERTS` go into the Markdown report unescaped
+**Status:** ✅ Fixed (2026-12-17)
+
 
 **ID:** SEC-001
 **Location:** `aiops/src/aiops/evaluate.py:198`
@@ -40,6 +42,8 @@ f"| {name} | {_cell(alert['service'])} | {_time(alert['start'])} "
 ---
 
 ### [LOW] SEC-002: A malformed `--prometheus-url` raises an uncaught `httpx.InvalidURL`
+**Status:** ✅ Fixed (2026-12-17)
+
 
 **ID:** SEC-002
 **Location:** `aiops/src/aiops/evaluate.py:85`
@@ -66,6 +70,8 @@ A local CLI defect: wrong diagnostics and a traceback in a CI log; not exploitab
 ---
 
 ### [LOW] MAINT-001: `aiops.score` rejects an export that covers every step of a closed window
+**Status:** ✅ Fixed (2026-12-17)
+
 
 **ID:** MAINT-001
 **Location:** `aiops/src/aiops/score.py:191`
@@ -95,6 +101,8 @@ Add an off-grid test case (label end 10 s after a grid step) that is accepted.
 ---
 
 ### [LOW] MAINT-002: The `try` in `aiops.evaluate.main` also wraps report building and rendering
+**Status:** ✅ Fixed (2026-12-17)
+
 
 **ID:** MAINT-002
 **Location:** `aiops/src/aiops/evaluate.py:80`
@@ -126,6 +134,8 @@ An internal bug is reported as a problem with the run files or Prometheus.
 ---
 
 ### [LOW] ARCH-001: Watchdog samples are described as proof of rule evaluation in `aiops.alerts`
+**Status:** ✅ Fixed (2026-12-17)
+
 
 **ID:** ARCH-001
 **Location:** `aiops/src/aiops/alerts.py:31`
@@ -144,6 +154,8 @@ Reword the comments to "gaps in Watchdog samples (Prometheus data availability)"
 ---
 
 ### [LOW] DOC-001: `docs/bezpieczenstwo.md` lost its "Stan na" marker
+**Status:** ✅ Fixed (2026-12-17)
+
 
 **ID:** DOC-001
 **Location:** `docs/bezpieczenstwo.md:3`

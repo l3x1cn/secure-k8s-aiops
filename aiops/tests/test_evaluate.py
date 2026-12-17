@@ -299,6 +299,47 @@ def test_alert_active_at_window_start_is_reported(
     )
 
 
+def test_report_escapes_label_values_in_markdown_tables(tmp_path: Path) -> None:
+    service = "orders\\|api\r\n<worker>"
+    firing = "High[CPU]|load\r<limit>"
+    pending = "High*Memory*\n& pending"
+    alerts = [
+        alert(firing, "firing", "ml", "orders", ("10:12:00", "10:14:00")),
+        alert(firing, "firing", "ml", "frontend", ("10:28:00", "10:32:00")),
+        alert(firing, "firing", "ml", service, ("10:45:00", "10:46:00")),
+        alert(pending, "pending", "rules", "frontend", ("10:31:00", "10:32:00")),
+    ]
+    directory = write_run(tmp_path, RUN)
+
+    assert evaluate_run(directory, FakePrometheus(alerts, WATCHDOG)) == 0
+
+    report = json.loads(
+        (directory / "detection-report.json").read_text(encoding="utf-8")
+    )
+    ml = report["detectors"]["ml"]
+    assert ml["alerts"][-1]["service"] == service
+    assert ml["detections"][0]["alertnames"] == [firing]
+
+    lines = (directory / "detection-report.md").read_text(encoding="utf-8").splitlines()
+    escaped_service = "orders&#92;&#124;api &lt;worker&gt;"
+    escaped_firing = "High&#91;CPU&#93;&#124;load &lt;limit&gt;"
+    escaped_pending = "High&#42;Memory&#42; &amp; pending"
+    assert (
+        f"| ml | {escaped_service} | 2026-12-01 10:45:00 | 2026-12-01 10:46:00 "
+        f"| {escaped_firing} | fałszywy alarm |" in lines
+    )
+    assert (
+        f"| S1 cpu | orders | — | 120 s: {escaped_firing} "
+        f"| 120 s: {escaped_firing} | — |" in lines
+    )
+    assert (
+        f"| S6 spike | frontend | — (pending: {escaped_pending}) "
+        f"| — (aktywny od 2026-12-01 10:28:00: {escaped_firing}) "
+        f"| — (aktywny od 2026-12-01 10:28:00: {escaped_firing}; "
+        f"pending: {escaped_pending}) | — |" in lines
+    )
+
+
 def refuse(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("Connection refused", request=request)
 
@@ -375,6 +416,40 @@ def test_run_problem_is_reported_without_report(
     assert message in capsys.readouterr().err
     assert not (directory / "detection-report.json").exists()
     assert not (directory / "detection-report.md").exists()
+
+
+def test_invalid_prometheus_url_is_reported_without_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = write_run(tmp_path, RUN)
+
+    assert (
+        main(
+            ["--run", str(directory), "--prometheus-url", "http://localhost:notaport"],
+            transport=httpx.MockTransport(FakePrometheus(ALERTS, WATCHDOG)),
+        )
+        == 1
+    )
+
+    stderr = capsys.readouterr().err
+    assert "Invalid port" in stderr
+    assert "Traceback" not in stderr
+    assert not (directory / "detection-report.json").exists()
+    assert not (directory / "detection-report.md").exists()
+
+
+@pytest.mark.parametrize("filename", ["detection-report.json", "detection-report.md"])
+def test_report_write_error_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], filename: str
+) -> None:
+    directory = write_run(tmp_path, RUN)
+    (directory / filename).mkdir()
+
+    assert evaluate_run(directory, FakePrometheus(ALERTS, WATCHDOG)) == 1
+
+    captured = capsys.readouterr()
+    assert filename in captured.err
+    assert captured.out == ""
 
 
 def test_run_directory_is_required() -> None:

@@ -50,6 +50,18 @@ LOOKBACK = pd.Timedelta(minutes=5)
 REPORT_JSON = "detection-report.json"
 REPORT_MARKDOWN = "detection-report.md"
 
+# Encja kreski nie jest separatorem, nawet po odwrotnym ukośniku.
+_CELL_ESCAPES = str.maketrans(
+    {
+        **{char: f"&#{ord(char)};" for char in "\\|`*_~[]$.@#:"},
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        "\r": " ",
+        "\n": " ",
+    }
+)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -94,13 +106,18 @@ def main(
                     "or the data may be older than the 3 d retention"
                 )
             found = fetch_episodes(client, fetched_from, run.end)
-        report = build_report(args.run.name, run, labels, found)
-        markdown = render_markdown(report)
-        (args.run / REPORT_JSON).write_text(
-            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
+    except (OSError, ValueError, PrometheusError, httpx.InvalidURL) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+    report = build_report(args.run.name, run, labels, found)
+    markdown = render_markdown(report)
+    report_json = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
+
+    try:
+        (args.run / REPORT_JSON).write_text(report_json, encoding="utf-8")
         (args.run / REPORT_MARKDOWN).write_text(markdown, encoding="utf-8")
-    except (OSError, ValueError, PrometheusError) as exc:
+    except OSError as exc:
         print(exc, file=sys.stderr)
         return 1
 
@@ -182,7 +199,8 @@ def render_markdown(report: dict) -> str:
         for cells in rows:
             label = cells[0]
             lines.append(
-                f"| {label['scenario']} {label['name']} | {label['target']} | "
+                f"| {_cell(label['scenario'])} {_cell(label['name'])} "
+                f"| {_cell(label['target'])} | "
                 + " | ".join(_detection(cell) for cell in cells)
                 + " |"
             )
@@ -195,9 +213,9 @@ def render_markdown(report: dict) -> str:
             "|---|---|---|---|---|---|",
         ]
         lines.extend(
-            f"| {name} | {alert['service']} | {_time(alert['start'])} "
-            f"| {_time(alert['end'])} | {', '.join(alert['alertnames'])} "
-            f"| {alert['scenario'] or 'fałszywy alarm'} |"
+            f"| {name} | {_cell(alert['service'])} | {_time(alert['start'])} "
+            f"| {_time(alert['end'])} | {_cell(', '.join(alert['alertnames']))} "
+            f"| {_cell(alert['scenario'] or 'fałszywy alarm')} |"
             for name, item in detectors.items()
             for alert in item["alerts"]
         )
@@ -309,17 +327,25 @@ def _time(moment: str) -> str:
     return pd.Timestamp(moment).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _cell(value: str) -> str:
+    """Tekst jednej komórki Markdown, bez końców linii i składni formatowania."""
+    return value.replace("\r\n", "\n").translate(_CELL_ESCAPES)
+
+
 def _detection(cell: dict) -> str:
     if cell["alert"] is not None:
-        return f"{_delay(cell['delay_seconds'])}: {', '.join(cell['alertnames'])}"
+        return (
+            f"{_delay(cell['delay_seconds'])}: {_cell(', '.join(cell['alertnames']))}"
+        )
     notes = []
     active = cell["active_at_start"]
     if active is not None:
         notes.append(
-            f"aktywny od {_time(active['start'])}: {', '.join(active['alertnames'])}"
+            f"aktywny od {_time(active['start'])}: "
+            f"{_cell(', '.join(active['alertnames']))}"
         )
     if cell["pending_only"]:
-        notes.append(f"pending: {', '.join(cell['pending_only'])}")
+        notes.append(f"pending: {_cell(', '.join(cell['pending_only']))}")
     return "—" if not notes else f"— ({'; '.join(notes)})"
 
 

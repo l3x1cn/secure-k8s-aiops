@@ -19,6 +19,7 @@ import pandas as pd
 
 from aiops.evaluation import (
     GRACE_AFTER,
+    STEP,
     Alert,
     Label,
     alert_starts,
@@ -179,8 +180,8 @@ def main(
 def _outside(
     labels: Sequence[Label], scored_from: pd.Timestamp, scored_to: pd.Timestamp
 ) -> str | None:
-    """Okno w rozgrzewce albo okno wykrycia [start, end + 5 min] za ostatnim krokiem
-    danych: zły zakres eksportu."""
+    """Błąd zakresu, gdy etykieta zaczyna się przed oceną lub jej domknięte okno
+    wykrycia obejmuje kolejny krok siatki po `scored_to`."""
 
     for label in labels:
         if label.start < scored_from:
@@ -189,10 +190,10 @@ def _outside(
                 f"before the end of the training window {scored_from.isoformat()}"
             )
         end = label.end + GRACE_AFTER
-        if end > scored_to:
+        if end >= scored_to + STEP:
             return (
                 f"label {label.scenario}: detection window ends at {end.isoformat()}, "
-                f"after the last data point {scored_to.isoformat()}"
+                f"including a grid step after the last data point {scored_to.isoformat()}"
             )
     return None
 

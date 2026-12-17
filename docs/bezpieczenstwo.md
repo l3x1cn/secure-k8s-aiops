@@ -1,6 +1,6 @@
 # Model zagrożeń i macierz kontroli
 
-Dokument opisuje, przed czym broni się platforma, jakimi kontrolami i jakim testem automatycznym każdą z nich sprawdzamy (T07). Kolumna „Stan” mówi, czy kontrolę już sprawdzono, czy test dojdzie w podanym zadaniu; od T30 żaden wiersz nie czeka na zadanie.
+Dokument opisuje, przed czym broni się platforma, jakimi kontrolami i jakim testem automatycznym każdą z nich sprawdzamy (T07). Stan na 16.12.2026 (`main` po T29 i T30). Kolumna „Stan” mówi, czy kontrolę już sprawdzono, czy test dojdzie w podanym zadaniu; od T30 żaden wiersz nie czeka na zadanie.
 
 Zadanie, które dodaje zasób, przepływ sieciowy, sekret, obraz albo uprawnienie, aktualizuje macierz w tym samym PR. Zaakceptowane ryzyko dopisuje się do „Ryzyk szczątkowych” z uzasadnieniem i warunkiem powrotu do tematu.
 

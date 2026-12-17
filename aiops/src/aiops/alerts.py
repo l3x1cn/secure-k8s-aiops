@@ -11,6 +11,9 @@ próbki do RULE_INTERVAL po ostatniej; epizody, które się nakładają albo sty
 jeden alert. Początek alertu to pierwsza próbka, koniec to ostatnia próbka firing.
 `alertnames` obejmuje wszystkie źródła scalonego alertu, a `start_alertnames` tylko te,
 których epizody zaczęły się wraz z nim. Obie krotki są posortowane i bez powtórzeń.
+
+Luki w próbkach Watchdog służą do oceny dostępności danych Prometheusa.
+Pokrycie tymi próbkami nie potwierdza ewaluacji grup reguł detektorów.
 """
 
 from collections import defaultdict
@@ -27,7 +30,7 @@ from aiops.prometheus import PrometheusClient, PrometheusError, RangeSeries
 # Interval grup rules-baseline, ml-anomaly i hybrid-incident (deploy/observability/).
 RULE_INTERVAL = pd.Timedelta(seconds=30)
 EVAL_GAP = pd.Timedelta(seconds=45)
-# Najdłuższa dopuszczalna przerwa między ewaluacjami reguł (próbki Watchdog).
+# Najdłuższa dopuszczalna przerwa w próbkach Watchdog.
 MAX_RULE_GAP = pd.Timedelta(minutes=2)
 # Detektor T30 → wartości etykiety `detector` alertów, które się na niego składają.
 DETECTORS = {
@@ -37,8 +40,8 @@ DETECTORS = {
     "hybrid-and": ("hybrid",),
 }
 ALERTS_SELECTOR = 'ALERTS{detector=~"rules|ml|hybrid"}'
-# Watchdog z reguł kube-prometheus-stack działa zawsze; jego próbki dowodzą, że
-# Prometheus liczył reguły w danym czasie.
+# Próbki Watchdog z kube-prometheus-stack sprawdzają dostępność danych Prometheusa,
+# nie działanie grup rules-baseline, ml-anomaly ani hybrid-incident.
 WATCHDOG_SELECTOR = 'ALERTS{alertname="Watchdog", alertstate="firing"}'
 REQUIRED_LABELS = ("alertname", "alertstate", "detector")
 
@@ -176,8 +179,11 @@ def pending_only(
 def rule_evaluation_gaps(
     series: Sequence[RangeSeries], start: pd.Timestamp, end: pd.Timestamp
 ) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
-    """Przerwy dłuższe niż MAX_RULE_GAP w próbkach Watchdog z [start, end], także od
-    `start` do pierwszej próbki i od ostatniej do `end`. Bez próbek: [(start, end)]."""
+    """Zwraca luki dłuższe niż MAX_RULE_GAP w pokryciu [start, end] próbkami Watchdog.
+
+    Uwzględnia brzegi zakresu. Bez próbek cały zakres jest jedną luką, jeśli
+    przekracza limit. Sprawdza dostępność danych, nie ewaluację reguł detektorów.
+    """
     moments = sorted({moment for item in series for moment in item.values.index})
     edges = [start, *moments, end]
     return [
