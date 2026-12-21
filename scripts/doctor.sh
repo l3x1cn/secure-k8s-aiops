@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 # Docker z nominalnymi 8 GB raportuje ok. 7,6 GiB (resztę zajmuje jądro), więc próg to 7 GiB.
 MIN_DOCKER_MEM_BYTES=7516192768
+# Te same progi ustawia krok „Limity inotify dla kind” w .github/workflows/e2e.yml: zmieniaj razem.
 MIN_INOTIFY_WATCHES=524288
 MIN_INOTIFY_INSTANCES=512
 

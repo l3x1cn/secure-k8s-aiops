@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 env:
-  # = min_version z mise.toml i CI_MISE_VERSION w images.yml: zmieniaj razem.
+  # = min_version z mise.toml i CI_MISE_VERSION w images.yml i e2e.yml: zmieniaj razem.
   CI_MISE_VERSION: "2026.10.25"
 
 jobs:
