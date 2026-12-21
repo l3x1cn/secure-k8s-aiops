@@ -3,8 +3,8 @@
 `uv run python -m aiops.score --data aiops/data/<nazwa>.parquet
 --labels reports/runs/<id>/labels.jsonl [--detector zscore] [--percentile 95]`.
 Trening na rozgrzewce jak aiops.train, potem wynik każdego kroku po rozgrzewce, flaga
-wynik > próg, alert `for: 1m` i ewaluacja według definicji z notebooka 01
-(aiops.evaluation; konwencję granic rozstrzygnie T30).
+wynik > próg, alert `for: 1m` i ewaluacja według definicji T30 (aiops.evaluation,
+okna domknięte).
 Wypisuje raport JSON; kryterium T23 (co najmniej 5 z 7 przy najwyżej 2 fałszywych
 alarmach na godzinę) czyta się z pól `detected` i `false_alarms_per_hour`.
 """
@@ -111,6 +111,7 @@ def main(
                 top_features[alert] = largest_zscores(zscores.loc[start]).index.tolist()
 
     evaluation = evaluate(alerts, labels, scored_from, scored_to)
+    mean_delay = evaluation.mean_delay
     report = {
         "data": str(args.data),
         "labels": str(args.labels),
@@ -135,6 +136,12 @@ def main(
         "scenarios": len(labels),
         "false_alarms": len(evaluation.false_alarms),
         "false_alarms_per_hour": evaluation.false_alarms_per_hour,
+        "recall": evaluation.recall,
+        "precision": evaluation.precision,
+        "f1": evaluation.f1,
+        "mean_delay_seconds": None
+        if mean_delay is None
+        else round(mean_delay.total_seconds(), 1),
         "detections": [
             {
                 "scenario": detection.label.scenario,
@@ -148,7 +155,7 @@ def main(
                 "delay_seconds": None
                 if detection.delay is None
                 else int(detection.delay.total_seconds()),
-                # Kroki okna wykrycia [start, end + 5 min) usługi docelowej z wynikiem:
+                # Kroki okna wykrycia [start, end + 5 min] usługi docelowej z wynikiem:
                 # przy wartości < 1 brak wykrycia może wynikać z luk w danych.
                 "scored_share": _window_share(
                     service_scores[detection.label.target], detection.label
@@ -173,8 +180,8 @@ def main(
 def _outside(
     labels: Sequence[Label], scored_from: pd.Timestamp, scored_to: pd.Timestamp
 ) -> str | None:
-    """Okno w rozgrzewce albo okno wykrycia [start, end + 5 min) za ostatnim krokiem
-    danych: zły zakres eksportu."""
+    """Błąd zakresu, gdy etykieta zaczyna się przed oceną lub jej domknięte okno
+    wykrycia obejmuje kolejny krok siatki po `scored_to`."""
 
     for label in labels:
         if label.start < scored_from:
@@ -183,17 +190,17 @@ def _outside(
                 f"before the end of the training window {scored_from.isoformat()}"
             )
         end = label.end + GRACE_AFTER
-        if end > scored_to + STEP:
+        if end >= scored_to + STEP:
             return (
                 f"label {label.scenario}: detection window ends at {end.isoformat()}, "
-                f"after the last data point {scored_to.isoformat()}"
+                f"including a grid step after the last data point {scored_to.isoformat()}"
             )
     return None
 
 
 def _window_share(scores: pd.Series, label: Label) -> float:
-    """Odsetek kroków okna wykrycia [start, end + 5 min) z wynikiem (bez NaN)."""
-    inside = (scores.index >= label.start) & (scores.index < label.end + GRACE_AFTER)
+    """Odsetek kroków okna wykrycia [start, end + 5 min] z wynikiem (bez NaN)."""
+    inside = (scores.index >= label.start) & (scores.index <= label.end + GRACE_AFTER)
     return float(scores[inside].notna().mean())
 
 
