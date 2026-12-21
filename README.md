@@ -205,19 +205,27 @@ Ocena potrzebuje danych Prometheusa od 5 min przed startem przebiegu do jego ko�
 
 ## E2E w CI
 
-Workflow E2E (`.github/workflows/e2e.yml`, T28) po każdym pushu na `main` stawia całą platformę na czystym runnerze GitHuba (`ubuntu-24.04`: 4 vCPU, 16 GB RAM) i przechodzi tę samą ścieżkę co lokalnie. Przewidywany czas przebiegu to ok. 1 h (limit 90 min). Workflow nie jest wymaganą kontrolą PR.
+Workflow E2E (`.github/workflows/e2e.yml`, T28) po każdym pushu na `main` stawia całą platformę na czystym runnerze GitHuba (`ubuntu-24.04`: 4 vCPU, 16 GB RAM). Uruchamia te same testy co lokalne `make test`, ale w dwóch przebiegach pytest. Przewidywany czas to ok. 1 h 25 min (limit 90 min). Workflow nie jest wymaganą kontrolą PR.
 
 ```bash
 make doctor && make up
 # Ustawia TRAIN_WINDOW=10m; po rolloucie czeka na aiops_model_ready = 1 dla frontend i orders na aktualnym podzie detektora.
 bash scripts/warmup.sh kind-secure-k8s-aiops 10m
-make test  # reports/junit-test.xml i reports/test.html
+KUBE_CONTEXT=kind-secure-k8s-aiops uv run --locked pytest \
+  tests/e2e/test_alert_flow.py::test_s1_sends_anomaly_detected_email \
+  --junitxml=reports/junit-test-s1.xml --html=reports/test-s1.html --self-contained-html
+sleep 1500  # 25 min ciszy po S1
+KUBE_CONTEXT=kind-secure-k8s-aiops uv run --locked pytest tests/e2e tests/observability tests/security \
+  --deselect tests/e2e/test_alert_flow.py::test_s1_sends_anomaly_detected_email \
+  --junitxml=reports/junit-test.xml --html=reports/test.html --self-contained-html
 uv run --locked python chaos/run.py --scenarios S1,S3,S7 --gap 4m --run-id e2e
 make prometheus  # w drugim terminalu; w CI port-forward działa w tle
 uv run --locked python -m aiops.evaluate --run reports/runs/e2e
 ```
 
-`make test` idzie przed scenariuszami, bo testy e2e wymagają 30 min bez `AnomalyDetected` dla `orders`. Raport ewaluacji trafia też do podsumowania przebiegu (Actions → przebieg → Summary). Wyniki detekcji nie są bramką jakości: przy przerwie 4 min okno S7 kończy się po końcu przebiegu (`truncated_windows`), a alerty z `make test` mogą jeszcze trwać na starcie S1.
+Na runnerze z 4 vCPU test S1 może wyzwolić `HighCPU` i wraz z flagą ML także `IncidentConfirmed` dla `orders`. Testy skanu wymagają 21 min od ostatniej aktywności `IncidentConfirmed` lub `PolicyDeniedConnections` dla `orders`. Przerwa 25 min po S1 daje dodatkowe 4 min na wygaśnięcie alertu; obserwowalność i bezpieczeństwo idą dopiero po skanie, bo same mogą generować alerty. W `reports/` zostają dwa zestawy raportów: `junit-test-s1.xml` i `test-s1.html` dla S1 oraz `junit-test.xml` i `test.html` dla pozostałych testów.
+
+Testy idą przed scenariuszami, bo test S1 wymaga 30 min bez `AnomalyDetected` dla `orders`. Raport ewaluacji trafia też do podsumowania przebiegu (Actions → przebieg → Summary). Wyniki detekcji nie są bramką jakości: przy przerwie 4 min okno S7 kończy się po końcu przebiegu (`truncated_windows`), a alerty z testów mogą jeszcze trwać na starcie scenariusza S1.
 
 Po błędzie kroku `bash scripts/diagnostics.sh kind-secure-k8s-aiops` zapisuje w `reports/diagnostics/` węzły, pody, zdarzenia i logi podów (także kontenerów sprzed restartu). Lokalnie katalog wyników można zmienić przez `DIAGNOSTICS_DIR`. Artefakt `e2e-reports` (cały katalog `reports/`, retencja 30 dni) jest wysyłany także po błędzie kroku; anulowanie całego joba nie gwarantuje artefaktu.
 
@@ -311,5 +319,5 @@ Podbicie obrazów: uruchom poniższy blok z korzenia repozytorium z `curl` i `yq
 - PR wymaga zielonego CI i jednej recenzji (od T06).
 - Przed PR: `make lint unit gitleaks manifests trivy-config` (te same kontrole co CI).
 - Obrazy: PR je buduje (wymagana kontrola `images`), a push na `main` publikuje `ghcr.io/l3x1cn/secure-k8s-aiops/<nazwa>:sha-<7 znaków SHA commita>` ([docs/architektura.md](docs/architektura.md#obrazy)).
-- Push na `main` uruchamia też workflow E2E na kind (ok. 1 h, [„E2E w CI”](#e2e-w-ci)); nie blokuje PR.
+- Push na `main` uruchamia też workflow E2E na kind (ok. 1,5 h, [„E2E w CI”](#e2e-w-ci)); nie blokuje PR.
 - Wspólne kontrakty (porty, nazwy metryk, alerty, sekrety, scenariusze) zmieniamy tylko PR-em do `docs/architektura.md`.
