@@ -205,7 +205,7 @@ Ocena potrzebuje danych Prometheusa od 5 min przed startem przebiegu do jego ko�
 
 ## E2E w CI
 
-Workflow E2E (`.github/workflows/e2e.yml`, T28) po każdym pushu na `main` stawia całą platformę na czystym runnerze GitHuba (`ubuntu-24.04`: 4 vCPU, 16 GB RAM). Uruchamia te same testy co lokalne `make test`, ale w dwóch przebiegach pytest. Przewidywany czas to ok. 1 h 25 min (limit 90 min). Workflow nie jest wymaganą kontrolą PR.
+Workflow E2E (`.github/workflows/e2e.yml`, T28) po każdym pushu na `main` stawia całą platformę na czystym runnerze GitHuba (`ubuntu-24.04`: 4 vCPU, 16 GB RAM). Uruchamia te same testy co lokalne `make test`, ale w dwóch przebiegach pytest. Przebieg trwa ok. 1 h 15 min (pomiar 2026-12-21: 73 min; limit 90 min). Workflow nie jest wymaganą kontrolą PR.
 
 ```bash
 make doctor && make up
@@ -231,7 +231,7 @@ Po błędzie kroku `bash scripts/diagnostics.sh kind-secure-k8s-aiops` zapisuje 
 
 Ręcznie, gdy workflow jest już na `main`: Actions → E2E → Run workflow albo `gh workflow run e2e.yml --ref <gałąź>`. Przebieg bierze plik workflow z wybranej gałęzi, więc tak sprawdza się przed scaleniem zmiany samego E2E.
 
-Przy ponownym przebiegu lokalnym zacznij od świeżego klastra (`make down`, potem `make up`). `make down` nie usuwa wyników, a `chaos/run.py` odrzuca istniejący katalog przebiegu. Przenieś poprzedni katalog pod wolną nazwę (np. `mv reports/runs/e2e reports/runs/e2e-poprzedni`) albo podaj nowy `--run-id` w `chaos/run.py` i odpowiadającą mu ścieżkę `--run reports/runs/<run-id>` w `aiops.evaluate`. Na tym samym klastrze ponowne `make test` pada na testach e2e, dopóki od ostatniego `AnomalyDetected` dla `orders` (także z S1 i S3 w `chaos/run.py`) nie minie 30 min.
+Przy ponownym przebiegu lokalnym zacznij od świeżego klastra (`make down`, potem `make up`). `make down` nie usuwa wyników, a `chaos/run.py` odrzuca istniejący katalog przebiegu. Przenieś poprzedni katalog pod wolną nazwę (np. `mv reports/runs/e2e reports/runs/e2e-poprzedni`) albo podaj nowy `--run-id` w `chaos/run.py` i odpowiadającą mu ścieżkę `--run reports/runs/<run-id>` w `aiops.evaluate`. Na tym samym klastrze ponowne `make test` pada na testach e2e, dopóki od ostatniego `AnomalyDetected` dla `orders` (także z S1, S3 i S7 w `chaos/run.py`) nie minie 30 min.
 
 ## Wdrożenie w chmurze
 
@@ -319,5 +319,5 @@ Podbicie obrazów: uruchom poniższy blok z korzenia repozytorium z `curl` i `yq
 - PR wymaga zielonego CI i jednej recenzji (od T06).
 - Przed PR: `make lint unit gitleaks manifests trivy-config` (te same kontrole co CI).
 - Obrazy: PR je buduje (wymagana kontrola `images`), a push na `main` publikuje `ghcr.io/l3x1cn/secure-k8s-aiops/<nazwa>:sha-<7 znaków SHA commita>` ([docs/architektura.md](docs/architektura.md#obrazy)).
-- Push na `main` uruchamia też workflow E2E na kind (ok. 1,5 h, [„E2E w CI”](#e2e-w-ci)); nie blokuje PR.
+- Push na `main` uruchamia też workflow E2E na kind (ok. 1 h 15 min, [„E2E w CI”](#e2e-w-ci)); nie blokuje PR.
 - Wspólne kontrakty (porty, nazwy metryk, alerty, sekrety, scenariusze) zmieniamy tylko PR-em do `docs/architektura.md`.

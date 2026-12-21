@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Rozgrzewka detektora przed `make test` (T28): krok workflow E2E (.github/workflows/e2e.yml); działa też lokalnie
-# na klastrze z `make up`.
+# Rozgrzewka detektora przed testami na klastrze (`make test` albo kroki testów w workflow E2E, T28).
+# Działa też lokalnie na klastrze z `make up`.
 # Użycie: bash scripts/warmup.sh <kontekst kubectl> <TRAIN_WINDOW: <N>s albo <N>m, np. 10m>
 # Ustawia TRAIN_WINDOW w Deploymencie aiops/anomaly-detector i czeka na rollout (najdłużej 3 min). Nowa wartość to
 # nowy pod, a rozgrzewka liczy się od startu procesu detektora; ta sama wartość niczego nie restartuje. Potem

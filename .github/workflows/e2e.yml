@@ -33,8 +33,10 @@ jobs:
     # Przypięty jak w ci.yml: ubuntu-latest od listopada 2026 to Ubuntu 26.04 (actions/runner-images#14748).
     # Repozytorium publiczne: 4 vCPU, 16 GB RAM.
     runs-on: ubuntu-24.04
-    # Limit z issue T28; szacowany czas przebiegu to ok. 85 min. Limity kroków przerywają zawieszenia, ale ich
-    # suma przekracza 90 min. Diagnostyka działa po błędzie kroku; limit joba anuluje całość i nie gwarantuje artefaktu.
+    # Czas przebiegu: ok. 1 h 15 min (pomiar 2026-12-21: 73 min; limit 90 min).
+    # Limity kroków przerywają zawieszenia, choć ich suma przekracza 90 min. Przy zmierzonych czasach
+    # pozostałych kroków nawet najgorszy timeout pojedynczego kroku zostawia czas na diagnostykę i wysłanie
+    # artefaktu. Anulowanie całego joba po 90 min nie gwarantuje artefaktu.
     timeout-minutes: 90
     env:
       # Tylko Python z mise.toml: uv nie pobiera własnego interpretera (jak job unit w ci.yml).
@@ -42,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Pełna historia: test_history_has_no_leaks (make test, T26) skanuje gitleaksem całą historię HEAD, jak job secrets.
+          # Pełna historia: test_history_has_no_leaks (krok „Pozostałe testy”, T26) skanuje gitleaksem całą historię HEAD, jak job secrets.
           fetch-depth: 0
           persist-credentials: false
       # Wszystkie narzędzia z mise.toml: make doctor sprawdza każde.
@@ -59,7 +61,7 @@ jobs:
         timeout-minutes: 10
       - name: Rozgrzewka detektora (TRAIN_WINDOW=10m)
         run: bash scripts/warmup.sh kind-secure-k8s-aiops 10m
-        timeout-minutes: 16
+        timeout-minutes: 19
       - name: 'Testy e2e: S1'
         run: |
           KUBE_CONTEXT=kind-secure-k8s-aiops uv run --locked pytest \
@@ -72,7 +74,7 @@ jobs:
       - name: Cisza po S1 (25 min)
         run: sleep 1500
         timeout-minutes: 27
-      - name: Pozostale testy
+      - name: Pozostałe testy
         run: |
           KUBE_CONTEXT=kind-secure-k8s-aiops uv run --locked pytest tests/e2e tests/observability tests/security \
             --deselect tests/e2e/test_alert_flow.py::test_s1_sends_anomaly_detected_email \
@@ -80,7 +82,7 @@ jobs:
         timeout-minutes: 15
       - name: Scenariusze S1, S3, S7
         run: uv run --locked python chaos/run.py --scenarios S1,S3,S7 --gap 4m --run-id e2e
-        timeout-minutes: 27
+        timeout-minutes: 30
       # Krok przekazany przez T30 (docs/plans/2026-12-16-t30-ewaluacja-detekcji.md, „Po scaleniu”); raport Markdown
       # także w podsumowaniu przebiegu. Przy --gap 4m okno S7 trafia do truncated_windows. Wynik nie jest bramką:
       # kod 1 daje tylko błąd plików przebiegu, błąd Prometheusa albo luka w jego danych.
