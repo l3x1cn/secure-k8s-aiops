@@ -1,0 +1,107 @@
+# E2E (T28): cała platforma na czystym runnerze po każdym pushu na main i na żądanie (workflow_dispatch: Actions → E2E
+# → Run workflow; przebieg bierze plik workflow z wybranej gałęzi, więc tak sprawdza się zmiany samego e2e przed scaleniem).
+# Kolejność (README, „E2E w CI”): make doctor → make up → rozgrzewka z TRAIN_WINDOW=10m (scripts/warmup.sh)
+# → test S1 → cisza po S1 → pozostałe testy → chaos/run.py S1, S3, S7 z przerwą 4 min (reports/runs/e2e)
+# → ewaluacja detekcji (aiops.evaluate, T30). Test S1 idzie przed scenariuszami, bo wymaga 30 min bez AnomalyDetected
+# dla orders. Po błędzie kroku scripts/diagnostics.sh zapisuje w reports/diagnostics/ węzły, pody, zdarzenia i logi.
+# Artefakt e2e-reports to cały katalog reports/ (JUnit i HTML osobno dla S1 i pozostałych testów, labels.jsonl,
+# run.json i detection-report.* przebiegu e2e, diagnostyka), retencja 30 dni, także po błędzie kroku (raport testów T31).
+# Nie jest kontrolą PR ani rulesetu main. Bez concurrency: grupa trzyma najwyżej jeden oczekujący przebieg i anuluje
+# pozostałe, a każdy commit main ma mieć własny wynik (każdy przebieg ma własny runner).
+# Akcje przypięte po pełnym SHA commita z komentarzem wersji, jak w ci.yml; podbija je Dependabot.
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # = min_version z mise.toml i CI_MISE_VERSION w ci.yml i images.yml: zmieniaj razem.
+  CI_MISE_VERSION: "2026.10.25"
+
+# bash -eo pipefail: bez jawnego shell krok działa w bash -e, a potok aiops.evaluate | tee ukryłby błąd ewaluacji.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  e2e:
+    # Przypięty jak w ci.yml: ubuntu-latest od listopada 2026 to Ubuntu 26.04 (actions/runner-images#14748).
+    # Repozytorium publiczne: 4 vCPU, 16 GB RAM.
+    runs-on: ubuntu-24.04
+    # Czas przebiegu: ok. 1 h 15 min (pomiar 2026-12-21: 73 min; limit 90 min).
+    # Limity kroków przerywają zawieszenia, choć ich suma przekracza 90 min. Przy zmierzonych czasach
+    # pozostałych kroków nawet najgorszy timeout pojedynczego kroku zostawia czas na diagnostykę i wysłanie
+    # artefaktu. Anulowanie całego joba po 90 min nie gwarantuje artefaktu.
+    timeout-minutes: 90
+    env:
+      # Tylko Python z mise.toml: uv nie pobiera własnego interpretera (jak job unit w ci.yml).
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Pełna historia: test_history_has_no_leaks (krok „Pozostałe testy”, T26) skanuje gitleaksem całą historię HEAD, jak job secrets.
+          fetch-depth: 0
+          persist-credentials: false
+      # Wszystkie narzędzia z mise.toml: make doctor sprawdza każde.
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: ${{ env.CI_MISE_VERSION }}
+        timeout-minutes: 4
+      # Progi MIN_INOTIFY_WATCHES i MIN_INOTIFY_INSTANCES z scripts/doctor.sh: zmieniaj razem.
+      - name: Limity inotify dla kind
+        run: sudo sysctl -w fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
+      - run: make doctor
+        timeout-minutes: 1
+      - run: make up
+        timeout-minutes: 10
+      - name: Rozgrzewka detektora (TRAIN_WINDOW=10m)
+        run: bash scripts/warmup.sh kind-secure-k8s-aiops 10m
+        timeout-minutes: 19
+      - name: 'Testy e2e: S1'
+        run: |
+          KUBE_CONTEXT=kind-secure-k8s-aiops uv run --locked pytest \
+            tests/e2e/test_alert_flow.py::test_s1_sends_anomaly_detected_email \
+            --junitxml=reports/junit-test-s1.xml --html=reports/test-s1.html --self-contained-html
+        timeout-minutes: 8
+      # Na runnerze z 4 vCPU S1 może wywołać IncidentConfirmed dla orders. Testy skanu wymagają 21 min ciszy
+      # (GROUP_QUIET_SECONDS) od ostatniej aktywności IncidentConfirmed lub PolicyDeniedConnections. Dodatkowe
+      # 4 min dają czas na wygaśnięcie alertu po zatrzymaniu obciążenia (okno CPU 1 min i ewaluacje co 30 s).
+      - name: Cisza po S1 (25 min)
+        run: sleep 1500
+        timeout-minutes: 27
+      - name: Pozostałe testy
+        run: |
+          KUBE_CONTEXT=kind-secure-k8s-aiops uv run --locked pytest tests/e2e tests/observability tests/security \
+            --deselect tests/e2e/test_alert_flow.py::test_s1_sends_anomaly_detected_email \
+            --junitxml=reports/junit-test.xml --html=reports/test.html --self-contained-html
+        timeout-minutes: 15
+      - name: Scenariusze S1, S3, S7
+        run: uv run --locked python chaos/run.py --scenarios S1,S3,S7 --gap 4m --run-id e2e
+        timeout-minutes: 30
+      # Krok przekazany przez T30 (docs/plans/2026-12-16-t30-ewaluacja-detekcji.md, „Po scaleniu”); raport Markdown
+      # także w podsumowaniu przebiegu. Przy --gap 4m okno S7 trafia do truncated_windows. Wynik nie jest bramką:
+      # kod 1 daje tylko błąd plików przebiegu, błąd Prometheusa albo luka w jego danych.
+      - name: Ewaluacja detekcji (T30)
+        run: |
+          kubectl --context kind-secure-k8s-aiops -n monitoring port-forward svc/prometheus-operated 9090:9090 > reports/port-forward-prometheus.log 2>&1 &
+          for _ in $(seq 30); do curl -sf http://localhost:9090/-/ready > /dev/null && break; sleep 1; done
+          uv run --locked python -m aiops.evaluate --run reports/runs/e2e | tee -a "$GITHUB_STEP_SUMMARY"
+        timeout-minutes: 2
+      - name: Diagnostyka klastra
+        if: ${{ failure() }}
+        run: bash scripts/diagnostics.sh kind-secure-k8s-aiops
+        timeout-minutes: 5
+      # Także po błędzie kroku. overwrite: ponowne uruchomienie nieudanego joba (Re-run failed jobs) nie może
+      # kończyć się 409 przez artefakt z poprzedniej próby.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-reports
+          path: reports/
+          retention-days: 30
+          overwrite: true

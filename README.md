@@ -203,6 +203,36 @@ uv run --locked python -m aiops.evaluate --run reports/runs/<run-id>   # raport 
 
 Ocena potrzebuje danych Prometheusa od 5 min przed startem przebiegu do jego końca. Próbki alertu Watchdog nie mogą mieć luki dłuższej niż 2 min, także na brzegach tego zakresu. Sprawdza to dostępność danych Prometheusa, ale nie potwierdza ewaluacji grup reguł ocenianych detektorów. Prometheus trzyma dane 3 dni, więc przebieg trzeba ocenić na tym samym klastrze, zanim od chwili 5 min przed jego startem miną 3 dni. Przy luce w danych (np. po `make down && make up`) `aiops.evaluate` kończy się kodem 1.
 
+## E2E w CI
+
+Workflow E2E (`.github/workflows/e2e.yml`, T28) po każdym pushu na `main` stawia całą platformę na czystym runnerze GitHuba (`ubuntu-24.04`: 4 vCPU, 16 GB RAM). Uruchamia te same testy co lokalne `make test`, ale w dwóch przebiegach pytest. Przebieg trwa ok. 1 h 15 min (pomiar 2026-12-21: 73 min; limit 90 min). Workflow nie jest wymaganą kontrolą PR.
+
+```bash
+make doctor && make up
+# Ustawia TRAIN_WINDOW=10m; po rolloucie czeka na aiops_model_ready = 1 dla frontend i orders na aktualnym podzie detektora.
+bash scripts/warmup.sh kind-secure-k8s-aiops 10m
+KUBE_CONTEXT=kind-secure-k8s-aiops uv run --locked pytest \
+  tests/e2e/test_alert_flow.py::test_s1_sends_anomaly_detected_email \
+  --junitxml=reports/junit-test-s1.xml --html=reports/test-s1.html --self-contained-html
+sleep 1500  # 25 min ciszy po S1
+KUBE_CONTEXT=kind-secure-k8s-aiops uv run --locked pytest tests/e2e tests/observability tests/security \
+  --deselect tests/e2e/test_alert_flow.py::test_s1_sends_anomaly_detected_email \
+  --junitxml=reports/junit-test.xml --html=reports/test.html --self-contained-html
+uv run --locked python chaos/run.py --scenarios S1,S3,S7 --gap 4m --run-id e2e
+make prometheus  # w drugim terminalu; w CI port-forward działa w tle
+uv run --locked python -m aiops.evaluate --run reports/runs/e2e
+```
+
+Na runnerze z 4 vCPU test S1 może wyzwolić `HighCPU` i wraz z flagą ML także `IncidentConfirmed` dla `orders`. Testy skanu wymagają 21 min od ostatniej aktywności `IncidentConfirmed` lub `PolicyDeniedConnections` dla `orders`. Przerwa 25 min po S1 daje dodatkowe 4 min na wygaśnięcie alertu; obserwowalność i bezpieczeństwo idą dopiero po skanie, bo same mogą generować alerty. W `reports/` zostają dwa zestawy raportów: `junit-test-s1.xml` i `test-s1.html` dla S1 oraz `junit-test.xml` i `test.html` dla pozostałych testów.
+
+Testy idą przed scenariuszami, bo test S1 wymaga 30 min bez `AnomalyDetected` dla `orders`. Raport ewaluacji trafia też do podsumowania przebiegu (Actions → przebieg → Summary). Wyniki detekcji nie są bramką jakości: przy przerwie 4 min okno S7 kończy się po końcu przebiegu (`truncated_windows`), a alerty z testów mogą jeszcze trwać na starcie scenariusza S1.
+
+Po błędzie kroku `bash scripts/diagnostics.sh kind-secure-k8s-aiops` zapisuje w `reports/diagnostics/` węzły, pody, zdarzenia i logi podów (także kontenerów sprzed restartu). Lokalnie katalog wyników można zmienić przez `DIAGNOSTICS_DIR`. Artefakt `e2e-reports` (cały katalog `reports/`, retencja 30 dni) jest wysyłany także po błędzie kroku; anulowanie całego joba nie gwarantuje artefaktu.
+
+Ręcznie, gdy workflow jest już na `main`: Actions → E2E → Run workflow albo `gh workflow run e2e.yml --ref <gałąź>`. Przebieg bierze plik workflow z wybranej gałęzi, więc tak sprawdza się przed scaleniem zmiany samego E2E.
+
+Przy ponownym przebiegu lokalnym zacznij od świeżego klastra (`make down`, potem `make up`). `make down` nie usuwa wyników, a `chaos/run.py` odrzuca istniejący katalog przebiegu. Przenieś poprzedni katalog pod wolną nazwę (np. `mv reports/runs/e2e reports/runs/e2e-poprzedni`) albo podaj nowy `--run-id` w `chaos/run.py` i odpowiadającą mu ścieżkę `--run reports/runs/<run-id>` w `aiops.evaluate`. Na tym samym klastrze ponowne `make test` pada na testach e2e, dopóki od ostatniego `AnomalyDetected` dla `orders` (także z S1, S3 i S7 w `chaos/run.py`) nie minie 30 min.
+
 ## Wdrożenie w chmurze
 
 Overlay `deploy/overlays/cloud` (T29) to te same manifesty co overlay `local`, gotowe dla zarządzanego Kubernetes. `make manifests` (wymagany job `manifests` w CI) waliduje go tak samo jak `local`: `kubeconform -strict` ze schematami Kubernetes 1.36, `promtool` dla reguł i testów alertów. Do tego kontrakt overlayu (`check_cloud` w `scripts/manifests.sh`): poza typem `LoadBalancer` usługi `shop/frontend` i obrazami projektu przypiętymi w `images:` wynik `kustomize build` musi być identyczny z bieżącym `deploy/base`. Tak sprawdzana jest m.in. zgodność PSA, RBAC i NetworkPolicy z bazą. Niezależnie od bazy kontrakt sprawdza typy usług i brak jawnych `nodePort`, przypięcie wszystkich obrazów digestem, `FAULTS_ENABLED=false` oraz to, że pody intruder i fault-runner nie montują tokenu API (ani automatycznie, ani przez wolumen projektowany). Brak overlayu `cloud` jest błędem. Nic go jeszcze nie wdraża: klaster w chmurze, stos obserwowalności i jednorazowe wdrożenie to rozszerzenie T33.
@@ -289,4 +319,5 @@ Podbicie obrazów: uruchom poniższy blok z korzenia repozytorium z `curl` i `yq
 - PR wymaga zielonego CI i jednej recenzji (od T06).
 - Przed PR: `make lint unit gitleaks manifests trivy-config` (te same kontrole co CI).
 - Obrazy: PR je buduje (wymagana kontrola `images`), a push na `main` publikuje `ghcr.io/l3x1cn/secure-k8s-aiops/<nazwa>:sha-<7 znaków SHA commita>` ([docs/architektura.md](docs/architektura.md#obrazy)).
+- Push na `main` uruchamia też workflow E2E na kind (ok. 1 h 15 min, [„E2E w CI”](#e2e-w-ci)); nie blokuje PR.
 - Wspólne kontrakty (porty, nazwy metryk, alerty, sekrety, scenariusze) zmieniamy tylko PR-em do `docs/architektura.md`.

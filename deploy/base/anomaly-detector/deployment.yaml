@@ -37,7 +37,7 @@ spec:
             # Domyślnie zscore (docs/detekcja.md); isolation-forest do porównań.
             - name: DETECTOR
               value: zscore
-            # Rozgrzewka od startu poda: najmniej 10m dla z-score i 5m dla IsolationForest; e2e w CI: 10m (T28).
+            # Rozgrzewka od startu poda: najmniej 10m dla z-score i 5m dla IsolationForest; e2e w CI: 10m (T28, scripts/warmup.sh).
             - name: TRAIN_WINDOW
               value: 30m
             # Egress tylko do tych dwóch usług (deploy/base/networkpolicies/aiops.yaml).

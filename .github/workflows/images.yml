@@ -26,7 +26,7 @@ permissions:
 env:
   # = IMAGE_REPO z Makefile i OWN_IMAGE_REPO z tests/security/test_pod_security.py: zmieniaj razem.
   IMAGE_REPO: ghcr.io/l3x1cn/secure-k8s-aiops
-  # = min_version z mise.toml i CI_MISE_VERSION w ci.yml: zmieniaj razem.
+  # = min_version z mise.toml i CI_MISE_VERSION w ci.yml i e2e.yml: zmieniaj razem.
   CI_MISE_VERSION: "2026.10.25"
 
 jobs:
