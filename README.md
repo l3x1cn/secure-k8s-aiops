@@ -233,6 +233,33 @@ Ręcznie, gdy workflow jest już na `main`: Actions → E2E → Run workflow alb
 
 Przy ponownym przebiegu lokalnym zacznij od świeżego klastra (`make down`, potem `make up`). `make down` nie usuwa wyników, a `chaos/run.py` odrzuca istniejący katalog przebiegu. Przenieś poprzedni katalog pod wolną nazwę (np. `mv reports/runs/e2e reports/runs/e2e-poprzedni`) albo podaj nowy `--run-id` w `chaos/run.py` i odpowiadającą mu ścieżkę `--run reports/runs/<run-id>` w `aiops.evaluate`. Na tym samym klastrze ponowne `make test` pada na testach e2e, dopóki od ostatniego `AnomalyDetected` dla `orders` (także z S1, S3 i S7 w `chaos/run.py`) nie minie 30 min.
 
+## Raport testów
+
+`make report` (T31) składa raport testów z mapą kryteriów odbioru z artefaktów GitHub Actions jednego commitu i zapisuje go w `reports/raport-testow.md` (poza git). Klaster nie jest potrzebny. Potrzebny jest [GitHub CLI](https://cli.github.com/) zalogowany do GitHuba (`gh auth login`); `gh` nie należy do narzędzi z `mise.toml`.
+
+```bash
+make report                        # najnowszy zielony przebieg E2E na main
+make report E2E_RUN=123456789      # wskazany przebieg E2E (zastąp liczbą z adresu …/actions/runs/<id>)
+```
+
+`scripts/report.py` bierze przebieg workflow E2E, a dla jego commitu najnowsze przebiegi CI i Images z pushu. Do `reports/ci/<artefakt>/` pobiera:
+
+- `e2e-reports`: testy na klastrze i ewaluacja detekcji;
+- `unit-reports`: JUnit z `make unit`, który zapisuje `reports/junit-unit.xml`;
+- `trivy-config` i `trivy-image-<nazwa>`.
+
+Przed pobraniem usuwa katalog `reports/ci/`, ale tylko utworzony przez siebie (plik `.report-artifacts`). Raport zawiera:
+
+- tabelę pięciu kryteriów odbioru z [karty projektu](docs/karta-projektu.md#kryteria-odbioru--dowód) i czterech wymogów bezpieczeństwa z [modelu zagrożeń](docs/bezpieczenstwo.md#wymogi-bezpieczeństwa-mvp): testy z wynikiem, joby CI, zrzuty ekranu i inne dowody;
+- wyniki pytest według pakietów z listą niezaliczonych i pominiętych testów;
+- znaleziska Trivy według ważności dla każdego obrazu i dla `deploy/`;
+- raport ewaluacji detekcji z przebiegu e2e;
+- tabelę „Przegląd” dla ról R1–R4.
+
+Raport służy jako dowód odbioru tylko wtedy, gdy artefakty są kompletne. Puste lub ucięte artefakty są zgłaszane jako problemy, np. JUnit bez przypadków testowych, raport detekcji bez wymaganych sekcji lub skan Trivy bez wyników wymaganej klasy.
+
+Skrypt kończy się kodem 0, gdy wszystkie kryteria są spełnione i nie ma problemów. Kod 1 to obcy katalog `reports/ci/`, brak przebiegu E2E, wskazanie innego workflow, przebieg, który jeszcze trwa, błąd `gh` albo raport z problemami. Kod 2 to zła wartość `E2E_RUN` lub błędne opcje skryptu. `make report` zgłasza wtedy błąd receptury. Raport z problemami też trafia do pliku, a sekcja „Problemy” podaje przyczyny: nieudane pobranie albo brak artefaktu, niezaliczony test, znalezisko HIGH albo CRITICAL lub przebieg bez `success`. GitHub trzyma artefakt `e2e-reports` 30 dni, a pozostałe 90 dni. Wersję końcową kopiuje się do `docs/raport-testow.md` i oznacza tagiem `v1.0`.
+
 ## Wdrożenie w chmurze
 
 Overlay `deploy/overlays/cloud` (T29) to te same manifesty co overlay `local`, gotowe dla zarządzanego Kubernetes. `make manifests` (wymagany job `manifests` w CI) waliduje go tak samo jak `local`: `kubeconform -strict` ze schematami Kubernetes 1.36, `promtool` dla reguł i testów alertów. Do tego kontrakt overlayu (`check_cloud` w `scripts/manifests.sh`): poza typem `LoadBalancer` usługi `shop/frontend` i obrazami projektu przypiętymi w `images:` wynik `kustomize build` musi być identyczny z bieżącym `deploy/base`. Tak sprawdzana jest m.in. zgodność PSA, RBAC i NetworkPolicy z bazą. Niezależnie od bazy kontrakt sprawdza typy usług i brak jawnych `nodePort`, przypięcie wszystkich obrazów digestem, `FAULTS_ENABLED=false` oraz to, że pody intruder i fault-runner nie montują tokenu API (ani automatycznie, ani przez wolumen projektowany). Brak overlayu `cloud` jest błędem. Nic go jeszcze nie wdraża: klaster w chmurze, stos obserwowalności i jednorazowe wdrożenie to rozszerzenie T33.

@@ -38,9 +38,9 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-# Testy jednostkowe bez klastra (`make unit`, job unit w CI). Testy wymagające klastra
-# trafiają do tests/ (T11–T14, T26, T27), który nie należy do testpaths.
-testpaths = ["aiops", "chaos", "libs", "services"]
+# Testy jednostkowe bez klastra (`make unit`, job unit w CI), także scripts/tests (generator raportu
+# testów, T31). Testy wymagające klastra trafiają do tests/ (T11–T14, T26, T27), który nie należy do testpaths.
+testpaths = ["aiops", "chaos", "libs", "scripts", "services"]
 # Usługi mają osobne katalogi tests/ z plikami o tych samych nazwach (--import-mode=importlib).
 # --strict-markers: literówka w markerze to błąd zbierania, a nie test po cichu pominięty przez `-m security`.
 addopts = ["--import-mode=importlib", "--strict-markers"]

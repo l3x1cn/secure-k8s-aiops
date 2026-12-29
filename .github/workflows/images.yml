@@ -7,6 +7,7 @@
 #   tagu latest nie ma.
 # - Bramka Trivy (T15, scripts/trivy.sh image): podatność HIGH albo CRITICAL z dostępną poprawką kończy job błędem.
 #   JSON i SARIF ze wszystkimi poziomami trafiają do artefaktu trivy-image-<nazwa> (reports/trivy/, raport testów T31).
+#   Raport testów (make report, scripts/report.py) bierze obrazy z nazw jobów push (<nazwa>) i czyta image-<nazwa>.json z tych artefaktów: zmiana nazwy joba albo artefaktu wymaga zmiany skryptu.
 # - Job sarif, jedyny z security-events: write, wysyła SARIF z tego artefaktu do GitHub code scanning; nie uruchamia
 #   kodu z repozytorium i nie należy do rulesetu.
 # Tagi i etykiety OCI (m.in. org.opencontainers.image.source i revision) nadaje docker/metadata-action.
