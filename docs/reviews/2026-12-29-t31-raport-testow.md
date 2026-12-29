@@ -11,6 +11,7 @@ Wynik: bez problemów bezpieczeństwa. Zostały trzy uwagi LOW (jedna jakościow
 ## Findings
 
 ### [LOW] MAINT-001: Wiersze tabel dopisują problemy do listy przekazanej z zewnątrz, więc liczba w nagłówku zależy od kolejności instrukcji w `render`
+**Status:** ✅ Fixed (2026-12-29)
 
 **ID:** MAINT-001
 **Location:** `scripts/report.py:1055`
@@ -45,6 +46,7 @@ problems = [
 ---
 
 ### [LOW] MAINT-002: Odmowa dla obcego `reports/ci/` zostawia stary `raport-testow.md`
+**Status:** ✅ Fixed (2026-12-29)
 
 **ID:** MAINT-002
 **Location:** `scripts/report.py:1183`
@@ -63,6 +65,13 @@ Usunąć stary raport przed sprawdzeniem katalogu `ci/` (zmiana kolejności krok
 ---
 
 ### [LOW] DOC-001: Drzewo repozytorium wymienia `raport testów (T31)` wśród bieżącej zawartości `docs/`, a plik powstaje w PR2
+**Status:** ✅ Fixed (2026-12-29)
+
+**Decision:** A — In docs/architektura.md line 534 change the docs/ comment from `# karta, architektura, bezpieczeństwo, detekcja, raport testów (T31), runbook, demo` to `# karta, architektura, bezpieczeństwo, detekcja, runbook, demo`, and in docs/plans/2026-12-29-t31-raport-testow.md, section „Po scaleniu PR1”, step 5, add a bullet right after the `cp reports/raport-testow.md docs/raport-testow.md` bullet (line 733): ``w `docs/architektura.md`, sekcja „Struktura repozytorium”, w linii `docs/` zamień `detekcja, runbook, demo` na `detekcja, raport testów (T31), runbook, demo`;`` [user, 2026-12-29]
+**Verification-plan:** grep -n "└── docs/" docs/architektura.md → 534:└── docs/                  # karta, architektura, bezpieczeństwo, detekcja, runbook, demo; grep -rn "raport testów (T31), runbook" docs/architektura.md README.md → (empty); grep -n "detekcja, raport testów (T31), runbook, demo" docs/plans/2026-12-29-t31-raport-testow.md → one match at a line number above 733 inside step 5 of „Po scaleniu PR1” besides the existing Task 3 match at line 567 (soft)
+**Decision-pin:** block=cfd7239a540ceaf67451e61da57391afb865a9bff81ea256ef164f8cc2bee18b | docs/architektura.md=d2facda70c8cfe6766f3e40bcd6e907867445171:edit | docs/plans/2026-12-29-t31-raport-testow.md=548dad67219ba362408bb4510144c7aa4683e5e5:edit
+**Dispatch:** attempt 1 dispatched 2026-12-29
+**Verification:** advisory — grep -n "└── docs/" docs/architektura.md; grep -rn "raport testów (T31), runbook" docs/architektura.md README.md; grep -n "detekcja, raport testów (T31), runbook, demo" docs/plans/2026-12-29-t31-raport-testow.md (soft)
 
 **ID:** DOC-001
 **Location:** `docs/architektura.md:534`

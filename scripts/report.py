@@ -5,6 +5,8 @@ Bez --e2e-run wybiera E2E_RUN ze środowiska lub najnowszy zielony E2E na main.
 Pobiera artefakty E2E, CI i Images przez gh do DIR/ci/ i zapisuje
 DIR/raport-testow.md. Linki względne działają, gdy plik leży jeden poziom
 pod korzeniem repozytorium (np. w reports/ lub docs/).
+Po sprawdzeniu opcji usuwa poprzedni raport, zanim sprawdzi katalog DIR/ci/.
+Obcy katalog pozostawia nietknięty i kończy pracę bez wywołania gh.
 
 Każdy JUnit musi zawierać przypadki testowe, a raport detekcji — tytuł i trzy
 sekcje ewaluacji. Lista Results skanu Trivy musi zawierać wynik klasy
@@ -845,8 +847,8 @@ def _criterion_rows(
     images: dict[str, _Scan | None],
     config: _Scan | None,
     complete_report: bool,
-    problems: list[str],
-) -> Iterator[str]:
+) -> tuple[list[str], list[str]]:
+    rows, problems = [], []
     for criterion in CRITERIA:
         jobs, sources, fulfilled = _criterion_jobs(runs, criterion.jobs)
         tests = []
@@ -891,13 +893,16 @@ def _criterion_rows(
         status = "spełnione" if fulfilled else "niespełnione"
         if not fulfilled:
             problems.append(f"{title}: {status}")
-        yield _row(
-            title + ": " + criterion.claim,
-            status,
-            "; ".join(tests) or "—",
-            "; ".join(jobs),
-            "; ".join(notes) or "—",
+        rows.append(
+            _row(
+                title + ": " + criterion.claim,
+                status,
+                "; ".join(tests) or "—",
+                "; ".join(jobs),
+                "; ".join(notes) or "—",
+            )
         )
+    return rows, problems
 
 
 def _row(*columns: str) -> str:
@@ -913,8 +918,8 @@ def _case_counts(outcomes: Counter[str], seconds: float) -> tuple[str, ...]:
 
 
 def _case_rows(
-    runs: Runs, by_job: dict[JobKey, list[Case]], problems: list[str]
-) -> list[str]:
+    runs: Runs, by_job: dict[JobKey, list[Case]]
+) -> tuple[list[str], list[str]]:
     packages: dict[str, list[Case]] = defaultdict(list)
     jobs: dict[str, set[JobKey]] = defaultdict(set)
     for source, cases in by_job.items():
@@ -922,7 +927,7 @@ def _case_rows(
             packages[case.package].append(case)
             jobs[case.package].add(source)
 
-    rows = []
+    rows, problems = [], []
     failed, skipped = [], []
     total: Counter[str] = Counter()
     total_seconds = 0.0
@@ -960,7 +965,7 @@ def _case_rows(
             *(skipped or ["Brak."]),
         ]
     )
-    return rows
+    return rows, problems
 
 
 def _gate(scan: _Scan) -> str:
@@ -971,47 +976,57 @@ def _scan_rows(
     has_images_run: bool,
     images: dict[str, _Scan | None],
     config: _Scan | None,
-    problems: list[str],
-) -> Iterator[str]:
+) -> tuple[list[str], list[str]]:
+    problems = []
     if not has_images_run:
-        yield "Brak przebiegu Images: brak skanów obrazów."
+        rows = ["Brak przebiegu Images: brak skanów obrazów."]
     else:
-        yield "| Obraz | Skanowany obraz | System | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | Sekrety | Bramka |"
-        yield "|---|---|---|---|---|---|---|---|---|---|"
+        rows = [
+            "| Obraz | Skanowany obraz | System | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | Sekrety | Bramka |",
+            "|---|---|---|---|---|---|---|---|---|---|",
+        ]
         for name, scan in images.items():
             if scan is None:
-                yield _row(name, *(["—"] * 8), "brak wyników")
+                rows.append(_row(name, *(["—"] * 8), "brak wyników"))
                 continue
-            yield _row(
-                name,
-                f"`{scan.name}`",
-                cell(scan.os) or "—",
-                *(str(scan.counts[level]) for level in SEVERITIES),
-                str(scan.secrets),
-                _gate(scan),
+            rows.append(
+                _row(
+                    name,
+                    f"`{scan.name}`",
+                    cell(scan.os) or "—",
+                    *(str(scan.counts[level]) for level in SEVERITIES),
+                    str(scan.secrets),
+                    _gate(scan),
+                )
             )
             if scan.gate:
                 problems.append(
                     f"bramka Trivy: obraz {name}: znaleziska HIGH/CRITICAL: {scan.gate}"
                 )
-    yield ""
-    yield "| Manifesty | Pliki | CRITICAL | HIGH | MEDIUM | LOW | Bramka |"
-    yield "|---|---|---|---|---|---|---|"
+    rows.extend(
+        (
+            "",
+            "| Manifesty | Pliki | CRITICAL | HIGH | MEDIUM | LOW | Bramka |",
+            "|---|---|---|---|---|---|---|",
+        )
+    )
     if config is None:
-        yield _row("`deploy/`", *(["—"] * 5), "brak wyników")
+        rows.append(_row("`deploy/`", *(["—"] * 5), "brak wyników"))
     else:
-        yield _row(
-            "`deploy/`",
-            str(config.files),
-            *(str(config.counts[level]) for level in SEVERITIES[:-1]),
-            _gate(config),
+        rows.append(
+            _row(
+                "`deploy/`",
+                str(config.files),
+                *(str(config.counts[level]) for level in SEVERITIES[:-1]),
+                _gate(config),
+            )
         )
         if config.gate:
             problems.append(
                 f"bramka Trivy: `deploy/`: znaleziska HIGH/CRITICAL: {config.gate}"
             )
-    yield ""
-    yield "Liczby manifestów to niezaliczone kontrole (status `FAIL`)."
+    rows.extend(("", "Liczby manifestów to niezaliczone kontrole (status `FAIL`)."))
+    return rows, problems
 
 
 def render(
@@ -1021,8 +1036,7 @@ def render(
     download_problems: Sequence[str] = (),
 ) -> tuple[str, list[str]]:
     """Czyta dowody, ocenia kryteria i zwraca raport Markdown oraz problemy."""
-    problems = _run_checks(runs)
-    problems.extend(download_problems)
+    run_problems = _run_checks(runs)
     file_problems: list[str] = []
     by_job: dict[JobKey, list[Case]] = defaultdict(list)
     email_delays: dict[str, float] = {}
@@ -1051,23 +1065,27 @@ def render(
     detection = _read_artifact(
         artifacts, DETECTION_REPORT, _read_detection, file_problems
     )
-    problems.extend(file_problems)
-    case_rows = _case_rows(runs, by_job, problems)
-    scan_rows = list(_scan_rows(runs.images is not None, images, config, problems))
-    criteria = list(
-        _criterion_rows(
-            runs,
-            by_job,
-            email_delays,
-            images,
-            config,
-            runs.ci is not None
-            and runs.images is not None
-            and not download_problems
-            and not file_problems,
-            problems,
-        )
+    case_rows, test_problems = _case_rows(runs, by_job)
+    scan_rows, gate_problems = _scan_rows(runs.images is not None, images, config)
+    criterion_rows, criterion_problems = _criterion_rows(
+        runs,
+        by_job,
+        email_delays,
+        images,
+        config,
+        runs.ci is not None
+        and runs.images is not None
+        and not download_problems
+        and not file_problems,
     )
+    problems = [
+        *run_problems,
+        *download_problems,
+        *file_problems,
+        *test_problems,
+        *gate_problems,
+        *criterion_problems,
+    ]
     versions = sorted(
         {
             scan.version
@@ -1091,7 +1109,7 @@ def render(
         "",
         "| Kryterium | Stan | Testy | Joby CI | Inne dowody |",
         "|---|---|---|---|---|",
-        *criteria,
+        *criterion_rows,
         "",
         "## Wyniki testów",
         "",
@@ -1178,18 +1196,18 @@ def main(
 ) -> int:
     """Zapisuje raport i zwraca kod wyjścia skryptu."""
     args = build_parser().parse_args(argv)
+    path = args.reports / REPORT_NAME
     directory = args.reports / "ci"
     marker = directory / MARKER
-    if directory.is_symlink() or (directory.exists() and not marker.is_file()):
-        print(
-            f"refusing to replace {directory}: not created by scripts/report.py (no {MARKER})",
-            file=sys.stderr,
-        )
-        return 1
-
-    path = args.reports / REPORT_NAME
     try:
         path.unlink(missing_ok=True)
+        if directory.is_symlink() or (directory.exists() and not marker.is_file()):
+            print(
+                f"refusing to replace {directory}: not created by scripts/report.py (no {MARKER})",
+                file=sys.stderr,
+            )
+            return 1
+
         runs = resolve_runs(gh, args.e2e_run)
         if directory.exists():
             shutil.rmtree(directory)

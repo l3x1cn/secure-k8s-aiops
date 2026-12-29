@@ -731,6 +731,7 @@ gh run watch "$run" -R l3x1cn/secure-k8s-aiops --exit-status
 4. Kontrola linków z kroku 6 Verification na `reports/raport-testow.md` → `wszystkie linki działają`.
 5. Utwórz PR2:
    - `cp reports/raport-testow.md docs/raport-testow.md`;
+   - w `docs/architektura.md`, sekcja „Struktura repozytorium”, w linii `docs/` zamień `detekcja, runbook, demo` na `detekcja, raport testów (T31), runbook, demo`;
    - w `README.md` pod linią `- Detekcja anomalii (metoda, próg, wyniki prototypu): [docs/detekcja.md](docs/detekcja.md)` dodaj `- Raport testów i mapa kryteriów odbioru (v1.0): [docs/raport-testow.md](docs/raport-testow.md)`;
    - w `docs/bezpieczenstwo.md`, sekcja „Przegląd”, zamień `Raport testów (T31) mapuje kryteria odbioru na testy z tej macierzy.` na `[Raport testów](raport-testow.md) (T31, tag v1.0) mapuje kryteria odbioru i wymogi W1–W4 na testy z tej macierzy i ich wyniki w CI.`;
    - commit `docs: raport testów v1.0 z mapą kryteriów odbioru (T31)`, push, PR „T31 · Raport testów v1.0” z `Część #31` (zamknięcie ręczne w kroku 9);

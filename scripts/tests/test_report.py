@@ -425,6 +425,48 @@ def test_missing_file_and_failed_test_are_problems(tmp_path: Path) -> None:
     assert "## Problemy" in text
 
 
+def test_report_preserves_problem_order_and_header_count(tmp_path: Path) -> None:
+    runs = green_runs()
+    runs = replace(runs, e2e=replace(runs.e2e, branch="feature"))
+    bundle(tmp_path)
+    (tmp_path / ORDERS).unlink()
+    download_error = "pobranie artefaktu `trivy-image-orders` z przebiegu Images 103: artifact expired"
+    put(
+        tmp_path,
+        UNIT,
+        junit([("aiops.tests.test_a", "test_x", "failed", "boom"), REPORT_TEST]),
+    )
+    put(
+        tmp_path,
+        FRONTEND,
+        json.dumps(
+            scan(
+                "frontend",
+                [
+                    {
+                        "Target": "frontend",
+                        "Class": "os-pkgs",
+                        "Vulnerabilities": [{"Severity": "HIGH"}],
+                    }
+                ],
+            )
+        ),
+    )
+
+    text, problems = report.render(runs, tmp_path, NOW, [download_error])
+
+    assert problems == [
+        "przebieg E2E 101 z gałęzi `feature`, nie z main",
+        download_error,
+        f"brak pliku `{ORDERS}`",
+        "test niezaliczony: `aiops/tests/test_a.py::test_x`",
+        "bramka Trivy: obraz frontend: znaleziska HIGH/CRITICAL: 1",
+        "KO5 Raport testów: niespełnione",
+        "W3 Skan obrazów: niespełnione",
+    ]
+    assert "- Wynik: niekompletny, problemy: 7 (sekcja [Problemy](#problemy))." in text
+
+
 def test_trivy_gate_counts_high_critical_and_secrets(tmp_path: Path) -> None:
     bundle(tmp_path)
     put(
@@ -723,10 +765,12 @@ def test_main_refuses_foreign_ci_directory(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     put(tmp_path, "ci/obcy.txt", "obcy")
+    put(tmp_path, "raport-testow.md", "stary")
     gh = FakeGh(tmp_path)
 
     assert report.main(["--reports", str(tmp_path)], gh=gh, now=NOW) == 1
     assert "refusing to replace" in capsys.readouterr().err
+    assert not (tmp_path / "raport-testow.md").exists()
     assert (tmp_path / "ci/obcy.txt").read_text(encoding="utf-8") == "obcy"
     assert gh.calls == []
 
