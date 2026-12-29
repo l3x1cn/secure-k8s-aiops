@@ -23,7 +23,7 @@ IMAGE_REPO := ghcr.io/l3x1cn/secure-k8s-aiops
 # Namespace'y z Deploymentami aplikacji (etykieta app.kubernetes.io/part-of=secure-k8s-aiops), na które czeka deploy.
 APP_NAMESPACES := shop loadgen aiops intruder monitoring
 
-.PHONY: doctor lint unit gitleaks manifests trivy-config up down cluster namespaces secrets observability images deploy test-security test status urls grafana-password hubble-ui hubble-relay prometheus alertmanager
+.PHONY: doctor lint unit gitleaks manifests trivy-config up down cluster namespaces secrets observability images deploy test-security test status urls grafana-password hubble-ui hubble-relay prometheus alertmanager report
 
 # Sprawdza narzędzia z mise.toml, dostęp do Dockera bez sudo, pamięć Dockera, Docker Buildx, openssl i limity inotify.
 doctor:
@@ -37,8 +37,10 @@ lint:
 	ruff format --check
 
 # Testy jednostkowe bez klastra (job unit): testpaths w pyproject.toml. --locked: błąd, gdy uv.lock nie pasuje do pyproject.toml.
+# Wynik JUnit w reports/junit-unit.xml (job unit wysyła go jako artefakt unit-reports do raportu testów, T31); stary znika przed przebiegiem.
 unit:
-	uv run --locked pytest
+	@mkdir -p reports && rm -f reports/junit-unit.xml
+	uv run --locked pytest --junitxml=reports/junit-unit.xml
 
 # Sekrety w całej historii HEAD (job secrets): gitleaks z domyślnymi regułami; --redact ukrywa wartości w logu.
 # Commity scalające są skanowane względem pierwszego rodzica (--diff-merges=first-parent): bez tego gitleaks
@@ -168,6 +170,15 @@ test:
 	@mkdir -p reports && rm -f reports/junit-test.xml reports/test.html
 	KUBE_CONTEXT='$(KUBE_CONTEXT)' uv run --locked pytest tests/e2e tests/observability tests/security \
 		--junitxml=reports/junit-test.xml --html=reports/test.html --self-contained-html
+
+# Raport testów (T31, scripts/report.py): przebieg E2E (domyślnie najnowszy zielony na main; E2E_RUN=<id> wybiera
+# inny) i przebiegi CI oraz Images z pushu jego commitu. Artefakty trafiają do reports/ci/ (usuwany przed pobraniem,
+# tylko gdy ma znacznik .report-artifacts), raport z mapą kryteriów odbioru do reports/raport-testow.md. Wymaga gh
+# zalogowanego do GitHuba (gh auth login), nie wymaga klastra. E2E_RUN trafia do skryptu przez środowisko (make
+# eksportuje zmienne z wiersza poleceń), nie przez tekst polecenia. Kod skryptu 1: brak przebiegu E2E, błąd gh albo
+# raport z problemami (plik powstaje mimo to); 2: zła wartość E2E_RUN. Make zgłasza wtedy błąd receptury (kod 2).
+report:
+	uv run --locked python scripts/report.py
 
 # Stan platformy: węzły, release'y Helm i pody we wszystkich namespace'ach.
 status:

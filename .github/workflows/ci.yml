@@ -5,6 +5,7 @@
 # Z mise.lock akcja instaluje narzędzia z `--locked` (sumy kontrolne); zmiana wersji w mise.toml wymaga nowego mise.lock w tym samym PR.
 # Job manifests ma też bramkę Trivy dla deploy/ (T15, make trivy-config). Job sarif, jedyny z security-events: write
 # i spoza rulesetu, wysyła jej wynik (SARIF z artefaktu trivy-config) do GitHub code scanning; nie uruchamia kodu z repozytorium.
+# Job unit wysyła wynik JUnit testów jednostkowych (reports/junit-unit.xml z make unit) jako artefakt unit-reports do raportu testów (T31, make report).
 # Akcje przypięte po pełnym SHA commita z komentarzem wersji (lekcja z kompromitacji trivy-action,
 # CVE-2026-33634); repozytorium wymaga takiego przypięcia (sha_pinning_required), podbija je Dependabot.
 name: CI
@@ -52,6 +53,14 @@ jobs:
           version: ${{ env.CI_MISE_VERSION }}
           install_args: python uv
       - run: make unit
+      # Także po czerwonych testach: JUnit trafia do raportu testów (T31, make report).
+      # overwrite: ponowne uruchomienie nieudanego joba (Re-run failed jobs) nie może kończyć się 409 przez artefakt z poprzedniej próby.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-reports
+          path: reports/junit-unit.xml
+          overwrite: true
 
   secrets:
     runs-on: ubuntu-24.04
