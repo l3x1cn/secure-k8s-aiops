@@ -125,7 +125,7 @@ Kryterium akceptacji T31: raport przeglądają wszystkie cztery role zespołu z 
 
 | Rola | Osoba | Data | Recenzja |
 |---|---|---|---|
-| R1 Platforma i lider techniczny | | | |
-| R2 Bezpieczeństwo | | | |
+| R1 Platforma i lider techniczny | Michal S. | 2026-12-30 | [komentarz](https://github.com/l3x1cn/secure-k8s-aiops/pull/107#issuecomment-8212972145) |
+| R2 Bezpieczeństwo | Michal S. | 2026-12-30 | [komentarz](https://github.com/l3x1cn/secure-k8s-aiops/pull/107#issuecomment-8212972145) |
 | R3 Obserwowalność (SRE) | | | |
 | R4 AI/ML | | | |
