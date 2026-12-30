@@ -531,5 +531,5 @@ S1 trwa 4 min, bo `HighCPU` (`for: 2m`) potrzebuje 5 kolejnych ewaluacji powyże
 ├── scripts/               # doctor.sh (T02), secrets.sh (T04, T14, T16), manifests.sh (T06), trivy.sh (T15), warmup.sh i diagnostics.sh (T28), report.py z testami w tests/ (T31) i skrypty pomocnicze
 ├── infra/                 # OpenTofu, rozszerzenie (T33)
 ├── reports/               # wyniki testów i przebiegów, poza git (T26–T31)
-└── docs/                  # karta, architektura, bezpieczeństwo, detekcja, runbook, demo
+└── docs/                  # karta, architektura, bezpieczeństwo, detekcja, raport testów (T31), runbook, demo
 ```

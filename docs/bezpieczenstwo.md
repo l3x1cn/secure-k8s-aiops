@@ -127,6 +127,6 @@ Każdy z czterech wymogów z [karty projektu](karta-projektu.md#zakres-mvp) ma k
 ## Przegląd
 
 - Recenzja dokumentu: druga osoba z zespołu w PR (kryterium T07).
-- Raport testów (T31) mapuje kryteria odbioru na testy z tej macierzy. Wiersz ze stanem „Tnn” zmienia się na „działa” w PR, który dodaje test.
+- [Raport testów](raport-testow.md) (T31, tag v1.0) mapuje kryteria odbioru i wymogi W1–W4 na testy z tej macierzy i ich wyniki w CI. Wiersz ze stanem „Tnn” zmienia się na „działa” w PR, który dodaje test.
 - Odbiór T33: overlay wymaga CNI egzekwującego NetworkPolicy, ale obecny test telemetrii z [`tests/security/test_network_policies.py`](../tests/security/test_network_policies.py) wymaga też `svc/hubble-relay` w `kube-system`. Używamy Cilium z Hubble Relay albo jawnie dostosowujemy test telemetrii do wybranego CNI, zachowując testy odmowy połączeń.
 - `tests/security/mutation_check.sh` usuwa politykę `shop/default-deny` w klastrze wskazanym przez `KUBE_CONTEXT`. Uruchamiamy go tylko na jednorazowym klastrze kind, nie do odbioru chmury. W T33 przeprowadzamy oddzielny przebieg testów bezpieczeństwa bez usuwania polityki; ewentualna mutacja wymaga osobnej zgody i izolowanego klastra.

@@ -10,6 +10,7 @@ Lokalny klaster kind z Cilium i Hubble, dwie usługi (frontend, orders), RBAC, N
 - Architektura i kontrakty (z diagramem): [docs/architektura.md](docs/architektura.md#diagram)
 - Model zagrożeń i macierz kontroli: [docs/bezpieczenstwo.md](docs/bezpieczenstwo.md)
 - Detekcja anomalii (metoda, próg, wyniki prototypu): [docs/detekcja.md](docs/detekcja.md)
+- Raport testów i mapa kryteriów odbioru (v1.0): [docs/raport-testow.md](docs/raport-testow.md)
 - Zadania: [Issues](https://github.com/l3x1cn/secure-k8s-aiops/issues), sprinty: [Milestones](https://github.com/l3x1cn/secure-k8s-aiops/milestones)
 - Backlog (migawka Issues według sprintów): [docs/backlog.md](docs/backlog.md)
 - Tablica: [GitHub Project](https://github.com/users/l3x1cn/projects/1)
